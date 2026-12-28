@@ -1,0 +1,162 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Data URI Tool</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 680px; margin: 1.5rem auto; padding: 0 1rem; }
+  .row { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-bottom: 0.75rem; }
+  .meta { font-family: monospace; font-size: 13px; background: #f4f4f5; padding: 0.6rem 0.8rem; border-radius: 6px; margin-bottom: 0.75rem; line-height: 1.55; }
+  textarea { width: 100%; height: 200px; font-family: monospace; font-size: 12px; box-sizing: border-box; }
+  button { padding: 0.4rem 0.75rem; cursor: pointer; }
+</style>
+<div class="row">
+  <input type="file" id="f">
+  <button id="t" disabled>Toggle Encoding</button>
+  <button id="c" disabled>Copy</button>
+  <button id="d" disabled>Download</button>
+  <span id="s"></span>
+</div>
+<div class="meta" id="m">Upload a file or paste a data: URI below.</div>
+<textarea id="o" placeholder="Paste a data: URI here or upload a file..."></textarea>
+<script>
+const $ = id => document.getElementById(id);
+const f = $('f'), t = $('t'), c = $('c'), d = $('d'), o = $('o'), s = $('s'), m = $('m');
+let st = null;
+
+const esc = str => str.replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+
+function pctEncode(bytes) {
+  const safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'();/?:@&=+$,#";
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    const ch = String.fromCharCode(bytes[i]);
+    out += (bytes[i] >= 0x20 && bytes[i] <= 0x7E && safe.includes(ch))
+      ? ch
+      : '%' + bytes[i].toString(16).toUpperCase().padStart(2, '0');
+  }
+  return out;
+}
+
+function pctDecode(str) {
+  const out = [];
+  for (let i = 0; i < str.length; i++) {
+    if (str[i] === '%' && /^[0-9A-Fa-f]{2}$/.test(str.slice(i + 1, i + 3))) {
+      out.push(parseInt(str.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      for (const b of new TextEncoder().encode(str[i])) out.push(b);
+    }
+  }
+  return new Uint8Array(out);
+}
+
+function toB64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(bin);
+}
+
+function fromB64(b64) {
+  const bin = atob(b64.replace(/\s/g, ''));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return bytes;
+}
+
+function load(name, mime, charset, bytes) {
+  const isText = mime.startsWith('text/');
+  if (isText && !charset) {
+    if (bytes[0] === 0xFF && bytes[1] === 0xFE) charset = 'utf-16le';
+    else if (bytes[0] === 0xFE && bytes[1] === 0xFF) charset = 'utf-16be';
+    else charset = 'utf-8';
+  }
+  const cp = charset ? `;charset=${charset}` : '';
+  const b64 = `data:${mime}${cp};base64,${toB64(bytes)}`;
+  let urcBody;
+  if (isText) {
+    try {
+      urcBody = encodeURIComponent(new TextDecoder(charset, { fatal: true }).decode(bytes));
+    } catch {
+      urcBody = pctEncode(bytes);
+    }
+  } else {
+    urcBody = pctEncode(bytes);
+  }
+  const urc = `data:${mime}${cp},${urcBody}`;
+  st = { name, mime, charset, bytes, b64, urc, mode: urc.length < b64.length ? 'urc' : 'b64' };
+  t.disabled = c.disabled = d.disabled = false;
+  render();
+}
+
+function render() {
+  if (!st) return;
+  const uri = st.mode === 'b64' ? st.b64 : st.urc;
+  o.value = uri;
+  t.textContent = st.mode === 'b64' ? 'Switch to encodeURIComponent' : 'Switch to ;base64';
+  m.innerHTML = `<div>File: <b>${esc(st.name)}</b></div>`
+    + `<div>File size: <b>${st.bytes.length.toLocaleString()} bytes</b></div>`
+    + `<div>MIME type: <b>${esc(st.mime)}</b></div>`
+    + (st.charset ? `<div>Charset: <b>${esc(st.charset)}</b></div>` : '')
+    + `<div>Data URI size: <b>${uri.length.toLocaleString()} bytes</b> (`
+    + `base64: ${st.b64.length.toLocaleString()} | encodeURIComponent: ${st.urc.length.toLocaleString()})</div>`;
+}
+
+function parseInput() {
+  const raw = o.value.trim();
+  const idx = raw.indexOf(',');
+  if (!raw.startsWith('data:') || idx === -1) return;
+  const parts = raw.slice(5, idx).split(';');
+  const mime = parts[0] || 'text/plain';
+  let isB64 = false, charset = '';
+  for (const p of parts.slice(1)) {
+    if (p.toLowerCase() === 'base64') isB64 = true;
+    else if (/^charset=/i.test(p)) charset = p.slice(8);
+  }
+  try {
+    const bytes = isB64 ? fromB64(raw.slice(idx + 1)) : pctDecode(raw.slice(idx + 1));
+    const ext = (mime.split('/')[1] || 'bin').split('+')[0].replace(/[^a-z0-9]/gi, '') || 'bin';
+    load('pasted.' + ext, mime, charset, bytes);
+    s.textContent = 'Parsed!';
+  } catch (e) {
+    s.textContent = 'Invalid data URI';
+  }
+}
+
+f.onchange = async () => {
+  const file = f.files[0];
+  if (!file) return;
+  load(file.name, file.type || 'application/octet-stream', '', new Uint8Array(await file.arrayBuffer()));
+  s.textContent = 'Ready';
+};
+
+o.oninput = parseInput;
+o.onpaste = () => setTimeout(parseInput, 0);
+
+t.onclick = () => {
+  if (!st) return;
+  st.mode = st.mode === 'b64' ? 'urc' : 'b64';
+  render();
+};
+
+c.onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(o.value);
+    s.textContent = 'Copied!';
+  } catch {
+    o.select();
+    document.execCommand('copy');
+    s.textContent = 'Copied!';
+  }
+};
+
+d.onclick = () => {
+  if (!st) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([st.bytes], { type: st.mime }));
+  a.download = st.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+</script>
