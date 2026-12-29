@@ -844,7 +844,7 @@ class VDG {
     const m = window.getViewportLayoutMetrics ? window.getViewportLayoutMetrics() : { availW: vp.clientWidth || 640, availH: vp.clientHeight || 432 };
     const availW = Math.max(160, m.availW);
     const availH = Math.max(100, m.availH);
-    const dpr = Math.max(1, window.devicePixelRatio || 1);
+    const dpr = (window.devicePixelRatio > 0) ? window.devicePixelRatio : 1;
     const baseH = this.H, baseW = Math.round(this.H * (4 / 3));
     const rawFit = Math.floor(Math.min(availW / baseW, availH / baseH));
     const requested = window.getRequestedScreenScale ? window.getRequestedScreenScale() : "auto";
@@ -864,9 +864,12 @@ class VDG {
     const scaleY = Math.max(1, Math.floor((cssH * dpr) / this.H));
     const targetH = this.H * scaleY;
     const targetW = Math.round(targetH * (4 / 3));
+    const fitOneToOne = (cssH * dpr >= this.H);
+    const dispW = fitOneToOne ? (targetW / dpr) : cssW;
+    const dispH = fitOneToOne ? (targetH / dpr) : cssH;
     const scanFits = targetH >= this.H * 2;
     window._scanlinesFit = scanFits;
-    if (window.syncScaleAndScanlinesUi) window.syncScaleAndScanlinesUi({ fit: rawFit, actual, requested, scanFits, cssW, cssH, targetH });
+    if (window.syncScaleAndScanlinesUi) window.syncScaleAndScanlinesUi({ fit: rawFit, actual, requested, scanFits, cssW: dispW, cssH: dispH, targetH });
 
     if (this.yBuf.width !== this.W || this.yBuf.height !== targetH) {
       this.yBuf.width = this.W;
@@ -880,9 +883,9 @@ class VDG {
       this._lastResSmall = small;
       window.showToast?.(small ? "Using SD canvas" : "Using HD canvas", 1800, { subtle: true });
     }
-    this.canvas.style.width = cssW + "px";
-    this.canvas.style.height = cssH + "px";
-    this.canvas.style.imageRendering = (small || actual >= 2) ? "pixelated" : "";
+    this.canvas.style.width = dispW + "px";
+    this.canvas.style.height = dispH + "px";
+    this.canvas.style.imageRendering = small ? "pixelated" : "";
     if (small) {
       const scanOk = !!(document.getElementById("chk-scanlines")?.checked && scanFits);
       const h = this.H * (scanOk ? 2 : 1);
