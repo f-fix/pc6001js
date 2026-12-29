@@ -301,10 +301,10 @@ IMPORT</button>
     <div class="row"><span>Memory Map:</span>
       <select id="f-ram" style="max-width:340px">
         <option value="mode1">16KB (Unexpanded)</option>
-        <option value="mode2" selected="">32KB (PC-6006 16KB RAM+0-16KB ROM)</option>
+        <option value="mode2">32KB (PC-6006 16KB RAM+0-16KB ROM)</option>
         <option value="mode3">16KB Extended BASIC (PCS-6001R 8KB N60-拡張BASIC ROM+PC-6011)</option>
         <option value="mode4">32KB Extended BASIC (PC-6006 16KB RAM+PCS-6001R 8KB N60-拡張BASIC ROM+PC-6011)</option>
-        <option value="warrior">40KB (戦士のカートリッジ/Warrior's Cartridge 16KB RAM+8KB RAM+0-128KB ROM)</option>
+        <option value="warrior" selected="">40KB (戦士のカートリッジ/Warrior's Cartridge 16KB RAM+8KB RAM+0-128KB ROM)</option>
       </select>
     </div>
     <div class="row"><span>Initial State:</span><span class="row-ctrl"><input type="file" id="f-initstate" accept=".p6state,.json"><button type="button" class="btn-eject-setup" id="ej-initstate" title="Eject Initial State" disabled="">⏏</button><span class="warn" id="w-initstate"></span></span><div id="meta-initstate" style="width:100%;text-align:right;font:11px monospace;color:#9ab">-- missing --</div></div>
@@ -439,6 +439,7 @@ class MemoryMapper {
     this.cartRom = null;
     this.extBasicRom = null;
     this.mode = "mode2";
+    this.vramSeq = 1;
     this.cartReg = 0;
     this.cgMapped = false;
     this.readPages = new Array(8);
@@ -525,7 +526,10 @@ class MemoryMapper {
     // Do not let the 4 KB CGROM overlay suppress writes to 0x7000-0x7FFF.
     if (this.cgMapped && (addr & 0xF000) === 0x6000) return;
     const s = addr >>> 13;
-    if (this.writable[s]) this.writePages[s][addr & 0x1FFF] = val;
+    if (this.writable[s]) {
+      this.writePages[s][addr & 0x1FFF] = val;
+      if (s >= 4) this.vramSeq++;
+    }
   }
 }
 
@@ -544,6 +548,7 @@ class VDG {
     this.img = this.octx.createImageData(this.W, this.H);
     this.buf32 = new Uint32Array(this.img.data.buffer);
     this.lumaTmp = new Uint8Array(256);
+    this.svTmp = new Float32Array(256 * 3);
     this.yBuf = document.createElement("canvas");
     this.yCtx = this.yBuf.getContext("2d", { alpha: false });
     this.portB0 = 0;
@@ -620,7 +625,7 @@ class VDG {
     return (0xFF000000 | (m(b) << 16) | (m(g) << 8) | m(r)) >>> 0;
   }
   applySvideoChromaFilter(dstStart) {
-    const tmp = new Float32Array(256 * 3);
+    const tmp = this.svTmp;
     for (let x = 0; x < 256; x++) {
       const c = this.buf32[dstStart + x];
       const r = c & 0xFF, g = (c >> 8) & 0xFF, b = (c >> 16) & 0xFF;
@@ -839,7 +844,6 @@ class VDG {
     return 0xFF000000 | (luma << 16) | (luma << 8) | luma;
   }
   present() {
-    this.octx.putImageData(this.img, 0, 0);
     const vp = this.canvas.parentElement;
     const m = window.getViewportLayoutMetrics ? window.getViewportLayoutMetrics() : { availW: vp.clientWidth || 640, availH: vp.clientHeight || 432 };
     const availW = Math.max(160, m.availW);
@@ -875,13 +879,6 @@ class VDG {
       if (window.syncScaleAndScanlinesUi) window.syncScaleAndScanlinesUi({ fit: rawFit, actual, requested, scanFits, cssW: dispW, cssH: dispH, targetH });
     }
 
-    if (this.yBuf.width !== this.W || this.yBuf.height !== targetH) {
-      this.yBuf.width = this.W;
-      this.yBuf.height = targetH;
-    }
-    this.yCtx.imageSmoothingEnabled = false;
-    this.yCtx.drawImage(this.off, 0, 0, this.W, targetH);
-
     const small = !!(window.lowResCanvas && scaleY > 2);
     if (small !== this._lastResSmall) {
       this._lastResSmall = small;
@@ -891,14 +888,27 @@ class VDG {
     if (this._lastCssW !== wStr) { this._lastCssW = wStr; this.canvas.style.width = wStr; }
     if (this._lastCssH !== hStr) { this._lastCssH = hStr; this.canvas.style.height = hStr; }
     if (this._lastImgRen !== renStr) { this._lastImgRen = renStr; this.canvas.style.imageRendering = renStr; }
+
+    const scanOk = !!(document.getElementById("chk-scanlines")?.checked && scanFits);
+    const pKey = `${this.mem.vramSeq}|${this.portB0}|${this.dispMode}|${this.filterMode}|${this.burst}|${this.isPal ? 1 : 0}|${targetW}x${targetH}|${small ? 1 : 0}|${scanOk ? 1 : 0}|${this.suppressSelectionOverlay ? 1 : 0}|${window._selActive ? 1 : 0}`;
+    if (pKey === this._lastPresentKey) { this._skippedPresent = true; return; }
+    this._lastPresentKey = pKey;
+    this._skippedPresent = false;
+    this.octx.putImageData(this.img, 0, 0);
+
     if (small) {
-      const scanOk = !!(document.getElementById("chk-scanlines")?.checked && scanFits);
       const h = this.H * (scanOk ? 2 : 1);
       if (this.canvas.width !== this.W || this.canvas.height !== h) { this.canvas.width = this.W; this.canvas.height = h; }
       this.ctx.imageSmoothingEnabled = false;
       this.ctx.drawImage(this.off, 0, 0, this.W, h);
       return;
     }
+    if (this.yBuf.width !== this.W || this.yBuf.height !== targetH) {
+      this.yBuf.width = this.W;
+      this.yBuf.height = targetH;
+    }
+    this.yCtx.imageSmoothingEnabled = false;
+    this.yCtx.drawImage(this.off, 0, 0, this.W, targetH);
     if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
       this.canvas.width = targetW;
       this.canvas.height = targetH;
@@ -2021,6 +2031,7 @@ class SubCPU8049 {
     this.layout = "jp";
     this.kanaActive = false;
     this.katakanaMode = false;
+    this.r2hSelected = false;
     this.irqVec = 0;
     this.irqPending = false;
     this.pending06 = false;
@@ -2055,7 +2066,7 @@ class SubCPU8049 {
       return;
     }
     const isFn = (orig >= 0xF0 && orig <= 0xF9);
-    if (!isFn && this.kanaActive && this.KANA[orig]) {
+    if (!isFn && this.kanaActive && !(this.layout === "jp" && this.r2hSelected) && this.KANA[orig]) {
       let c = (this.layout === "us" && orig === 41) ? 142 : this.KANA[orig];
       if (this.katakanaMode || this.layout === "us") {
         if (c >= 0x86 && c <= 0x9F) c += 0x20;
@@ -2262,7 +2273,7 @@ class PC6001 {
     this.psg.reset();
     this.vdg.buf32?.fill(0xFF000000);
     if (this.audioRing) { this.audioRing.fill(0); this.rHead = this.rTail = 0; }
-    this.sub.tapeTimer = 0; this.sub.kanaActive = false; this.sub.katakanaMode = false;
+    this.sub.tapeTimer = 0; this.sub.kanaActive = false; this.sub.katakanaMode = false; this.mem.vramSeq++; if (window.resetR2hState) window.resetR2hState();
     const t = this.tape;
     t.motor = false; t.curSaveBlock = null; t.readBaud = 1200; t.saveBaud = 1200;
     if (t.hasReadTape && t.readFormat !== "wav") t.resetReadCursor();
@@ -2835,6 +2846,224 @@ const emu = new PC6001();
   window.p6Encode = p6Encode;
 })();
 
+/* 8B. R2H (ROMAJI TO HALFWIDTH HIRAGANA/KATAKANA) CONVERTER (https://github.com/f-fix/r2h) */
+window.R2H = (function() {
+  const BACKSPACE_A = "\b", RUBOUT_A = "\x7f";
+  const PUNCT_A = ".[],/", PUNCT_K = "｡｢｣､･", MIDDOT_A = "/", MIDDOT_K = "･";
+  const CHOUONPU_A = "^", CHOUONPU_K = "ｰ", HYPHEN_MINUS_A = "-";
+  const WO_K = "ｦ", WO_R = "wo", X_K = "ｧｨｩｪｫ", XYAYUYO_K = "ｬｭｮ", XY_R = "xy";
+  const XTU_K = "ｯ", XTU_R = "xtu", AIUEO_R = "aiueo", AIUEO_K = "ｱｲｳｴｵ", AUO_R = "auo";
+  const AIUEO_SET = new Set([..."aiueo"]), AUO_SET = new Set([..."auo"]);
+  const KSTNHMR_R = "kstnhmr", XKSTNHMR_R = "x" + KSTNHMR_R;
+  const YAYUYO_K = "ﾔﾕﾖ", WA_K = "ﾜ", WA_R = "wa", NN_K = "ﾝ", NN_R = "n'";
+  const DAKUTEN_K = "ﾞ", DAKUTEN_R = "z;", HANDAKUTEN_K = "ﾟ", HANDAKUTEN_R = "z:";
+  const LEAD_R2R_R_SET = new Set([...(XKSTNHMR_R + "ywz" + "lvgqcjdbfp")]);
+  const LEAD_Y_R2R_R_SET = new Set([...("xlvjnbmrkgqzhfsctdp"), "hw", "t'", "d'"]);
+  const LEAD_W_R2R_R_SET = new Set([..."kgqzhfsctd"]);
+  const LEAD_H_R2R_R_SET = new Set([..."sctdpw"]);
+  const LEAD_AIUEO_R2R_R_SET = new Set([..."kgcsztdnhbpmr"]);
+  const ONSET_I_AIUEO_R2R_R_SET = new Set(["ky","gy","zy","jy","ty","dy","ny","by","my","ry","hy","py"]);
+  const ONSET_U_AIUEO_R_SET = new Set(["kw","gw","cw","qw","sw","zw","fw","ph"]);
+  const ONSET_U_AIEO_R_SET = new Set(["q","ts","dz","hw","f"]);
+  const ONSET_DEVOICING_MAP = { l:"x", v:"u", q:"k", g:"k", z:"s", j:"s", d:"t", f:"h", b:"h", p:"h" };
+  const HAS_DAKUTEN_R_SET = new Set([..."vgjzdb"]);
+  const HAS_HANDAKUTEN_R_SET = new Set(["p"]);
+  const ALL_K = PUNCT_K + WO_K + X_K + XYAYUYO_K + XTU_K + CHOUONPU_K + AIUEO_K +
+    "ｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎﾏﾐﾑﾒﾓ" + YAYUYO_K + "ﾗﾘﾙﾚﾛ" + WA_K + NN_K + DAKUTEN_K + HANDAKUTEN_K;
+  const ALL_1_1_STARTS_R = [...PUNCT_A, WO_R, "x", XY_R, XTU_R, CHOUONPU_A, ...AIUEO_R,
+    ...[...KSTNHMR_R].filter(o => o !== "r"), "y", "r", WA_R, NN_R, DAKUTEN_R, HANDAKUTEN_R];
+  const TABLE_1_1 = [];
+  let cc = 0;
+  for (const start of ALL_1_1_STARTS_R) {
+    if (XKSTNHMR_R.includes(start)) {
+      for (const v of AIUEO_R) TABLE_1_1.push([start + v, ALL_K[cc++]]);
+    } else if (start === XY_R || start === "y") {
+      for (const v of AUO_R) TABLE_1_1.push([start + v, ALL_K[cc++]]);
+    } else {
+      TABLE_1_1.push([start, ALL_K[cc++]]);
+    }
+  }
+  function createState() { return { state_r2k: "", flags_r2k: 0, prefix: "" }; }
+  function pending(st) { return (st.prefix || "") + (st.state_r2k || ""); }
+  function pushR2k(st, inputCh, out) {
+    const q = [inputCh];
+    while (q.length) {
+      const ch = q.shift();
+      if (ch === BACKSPACE_A || ch === RUBOUT_A) {
+        if (st.state_r2k) { st.state_r2k = st.state_r2k.slice(0, -1); continue; }
+        st.flags_r2k = (st.flags_r2k & 0x7F) << 1;
+        out.push({ ch, upper: false });
+        continue;
+      }
+      let nstate = "", outCh = ch, upper = false;
+      const lstate = st.state_r2k.toLowerCase(), lch = ch.toLowerCase(), lstate_ch = lstate + lch;
+      let matched = false;
+      for (const [romaji, kana] of TABLE_1_1) {
+        if (lstate_ch === romaji) {
+          upper = (st.state_r2k + ch) !== lstate_ch;
+          outCh = kana; st.state_r2k = ""; nstate = ""; matched = true; break;
+        } else if (ch && romaji.startsWith(lstate_ch)) {
+          nstate = st.state_r2k + ch;
+        }
+      }
+      if (nstate) { st.state_r2k = nstate; continue; }
+      if (!matched) {
+        if (lstate === "z" && ch === MIDDOT_A) { outCh = MIDDOT_K; st.state_r2k = ""; }
+        else if (lstate === "z" && ch === HYPHEN_MINUS_A) { st.flags_r2k &= 0x7F; st.state_r2k = ""; }
+        else if (ch === HYPHEN_MINUS_A && (st.flags_r2k & 0x80)) { outCh = CHOUONPU_K; }
+      }
+      if (st.state_r2k) {
+        const retry = st.state_r2k.slice(1) + ch;
+        const first = st.state_r2k[0];
+        st.state_r2k = "";
+        if (first && first.charCodeAt(0) < 32 && first !== BACKSPACE_A) st.flags_r2k = 0;
+        else st.flags_r2k = ((first && ALL_K.includes(first)) ? 0x80 : 0) | ((st.flags_r2k >> 1) & 0x7F);
+        out.push({ ch: first, upper: false });
+        if (retry === "") q.unshift(""); else q.unshift(...retry);
+        continue;
+      }
+      if (outCh && outCh.charCodeAt(0) < 32 && outCh !== BACKSPACE_A) st.flags_r2k = 0;
+      else st.flags_r2k = ((outCh && ALL_K.includes(outCh)) ? 0x80 : 0) | ((st.flags_r2k >> 1) & 0x7F);
+      if (outCh !== "") out.push({ ch: outCh, upper });
+    }
+  }
+  function push(st, inputCh) {
+    const out = [], q = [inputCh];
+    while (q.length) {
+      const ch = q.shift();
+      const lch = ch.toLowerCase(), lprefix = st.prefix.toLowerCase(), lprefix_ch = lprefix + lch;
+      if (st.prefix && (lch === BACKSPACE_A || lch === RUBOUT_A)) { st.prefix = st.prefix.slice(0, -1); continue; }
+      const cased = (s) => ((st.prefix !== lprefix || ch !== lch) ? s.toUpperCase() : s);
+      let voicing_r = "";
+      if (HAS_DAKUTEN_R_SET.has(lprefix.slice(0, 1))) voicing_r = cased(DAKUTEN_R);
+      else if (HAS_HANDAKUTEN_R_SET.has(lprefix.slice(0, 1))) voicing_r = cased(HANDAKUTEN_R);
+      let onset_r = st.prefix.slice(0, 1);
+      onset_r = cased(ONSET_DEVOICING_MAP[onset_r.toLowerCase()] || "") || onset_r;
+      if (lprefix_ch.slice(0, 2) === "wh") onset_r = cased("u");
+      else if (lprefix.slice(0, 1) === "c") {
+        const nxt = lprefix.slice(1, 2) || lch;
+        if (nxt === "i" || nxt === "e") onset_r = cased("s");
+        else if (nxt === "h" || nxt === "y") onset_r = cased("t");
+        else onset_r = cased("k");
+      }
+      const onset_ch_r = onset_r + ch + voicing_r;
+      const onset_i_r = onset_r + cased("i") + voicing_r;
+      const onset_u_r = onset_r + cased("u") + voicing_r;
+      const onset_e_r = onset_r + cased("e") + voicing_r;
+      const onset_o_r = onset_r + cased("o") + voicing_r;
+      const small_r = cased("x"), small_y_r = small_r + cased("y");
+      let emit = "";
+      if (st.prefix && lprefix !== "n" && lch === lprefix) {
+        emit = cased("xtu"); st.prefix = ch;
+        for (const c of emit) pushR2k(st, c, out);
+        continue;
+      }
+      if ((st.prefix === "" && LEAD_R2R_R_SET.has(lch)) ||
+          ((lprefix === "x" || lprefix === "l") && lch === "t") ||
+          (LEAD_Y_R2R_R_SET.has(lprefix) && lch === "y") ||
+          ((lprefix === "xt" || lprefix === "lt" || lprefix === "t") && lch === "s") ||
+          (LEAD_W_R2R_R_SET.has(lprefix) && lch === "w") ||
+          (LEAD_H_R2R_R_SET.has(lprefix) && lch === "h") ||
+          ((lprefix === "t" || lprefix === "d") && lch === "'") ||
+          (lprefix === "d" && lch === "z")) {
+        st.prefix += ch; continue;
+      } else if (((lprefix === "x" || lprefix === "l") && AIUEO_SET.has(lch)) ||
+                 ((lprefix === "xy" || lprefix === "ly") && (lch === "i" || lch === "e"))) {
+        emit = small_r + ch; st.prefix = "";
+      } else if ((lprefix === "x" || lprefix === "l") && lch === "n") {
+        emit = ch + "'"; st.prefix = "";
+      } else if ((lprefix === "xy" || lprefix === "ly") && AUO_SET.has(lch)) {
+        emit = small_y_r + ch; st.prefix = "";
+      } else if (((lprefix === "xt" || lprefix === "lt") && lch === "u") ||
+                 ((lprefix === "xts" || lprefix === "lts") && lch === "u")) {
+        emit = small_r + st.prefix.slice(1, 2) + ch; st.prefix = "";
+      } else if (lprefix === "v" && lch === "u") {
+        emit = onset_r + voicing_r; st.prefix = "";
+      } else if ((lprefix === "v" && AIUEO_SET.has(lch) && lch !== "u") ||
+                 (lprefix === "vy" && (lch === "i" || lch === "e")) ||
+                 (lprefix === "wh" && AIUEO_SET.has(lch) && lch !== "u")) {
+        emit = onset_r + voicing_r + small_r + ch; st.prefix = "";
+      } else if (lprefix === "vy" && AUO_SET.has(lch)) {
+        emit = onset_r + voicing_r + small_r + st.prefix.slice(1) + ch; st.prefix = "";
+      } else if ((LEAD_AIUEO_R2R_R_SET.has(lprefix) && AIUEO_SET.has(lch)) ||
+                 (lprefix === "y" && AUO_SET.has(lch)) ||
+                 (lprefix === "w" && (lch === "a" || lch === "o")) ||
+                 (lprefix === "q" && lch === "u") ||
+                 ((lprefix === "ch" || lprefix === "cy") && lch === "i") ||
+                 ((lprefix === "sh" || lprefix === "j") && lch === "i")) {
+        emit = onset_ch_r + (lprefix === "cy" ? (small_r + ch) : ""); st.prefix = "";
+      } else if (ONSET_I_AIUEO_R2R_R_SET.has(lprefix) && AUO_SET.has(lch)) {
+        emit = onset_i_r + small_r + st.prefix.slice(1) + ch; st.prefix = "";
+      } else if (ONSET_I_AIUEO_R2R_R_SET.has(lprefix) && (lch === "i" || lch === "e")) {
+        emit = onset_i_r + small_r + ch; st.prefix = "";
+      } else if ((ONSET_U_AIUEO_R_SET.has(lprefix) && AIUEO_SET.has(lch)) ||
+                 (ONSET_U_AIEO_R_SET.has(lprefix) && AIUEO_SET.has(lch) && lch !== "u") ||
+                 (lprefix === "hwy" && lch === "u")) {
+        emit = onset_u_r + small_r + st.prefix.slice(2) + ch; st.prefix = "";
+      } else if ((lprefix === "ts" || lprefix === "dz" || lprefix === "f") && lch === "u") {
+        emit = onset_u_r; st.prefix = "";
+      } else if ((lprefix === "qy" || lprefix === "fy") && AUO_SET.has(lch)) {
+        emit = onset_u_r + small_r + st.prefix.slice(1) + ch; st.prefix = "";
+      } else if (((lprefix === "ch" || lprefix === "cy") && AUO_SET.has(lch)) ||
+                 ((lprefix === "sh" || lprefix === "sy" || lprefix === "j") && AUO_SET.has(lch))) {
+        emit = onset_i_r + small_y_r + ch; st.prefix = "";
+      } else if (((lprefix === "ch" || lprefix === "cy") && lch === "e") ||
+                 ((lprefix === "sh" || lprefix === "sy" || lprefix === "j") && ((lch === "i" && lprefix === "sy") || lch === "e"))) {
+        emit = onset_i_r + small_r + ch; st.prefix = "";
+      } else if (lprefix === "z" && (lprefix_ch === DAKUTEN_R || lprefix_ch === HANDAKUTEN_R || lprefix_ch === "z" + MIDDOT_A || lprefix_ch === "z" + HYPHEN_MINUS_A)) {
+        emit = st.prefix + ch; st.prefix = "";
+      } else if ((lprefix === "th" || lprefix === "dh") && AUO_SET.has(lch)) {
+        emit = onset_e_r + small_y_r + ch; st.prefix = "";
+      } else if ((lprefix === "th" || lprefix === "dh") && (lch === "i" || lch === "e")) {
+        emit = onset_e_r + small_r + ch; st.prefix = "";
+      } else if (((lprefix === "tw" || lprefix === "dw") && AIUEO_SET.has(lch)) ||
+                 ((lprefix === "t'" || lprefix === "d'") && lch === "u")) {
+        emit = onset_o_r + small_r + ch; st.prefix = "";
+      } else if (((lprefix === "t'" || lprefix === "d'") && lch === "i") ||
+                 ((lprefix === "t'y" || lprefix === "d'y") && lch === "u")) {
+        emit = onset_e_r + small_r + st.prefix.slice(2) + ch; st.prefix = "";
+      } else if (lprefix === "n" && (lch === "n" || lch === "'")) {
+        emit = cased("n") + "'"; st.prefix = "";
+      } else if (lprefix === "n" && (!ch || (!AIUEO_SET.has(lch) && lch !== "n" && lch !== "'"))) {
+        emit = onset_r + "'"; st.prefix = "";
+        for (const c of emit) pushR2k(st, c, out);
+        q.unshift(ch); continue;
+      } else if ((lprefix === "y" && lch === "i") || (lprefix === "w" && lch === "u") || (lprefix === "wh" && lch === "u")) {
+        emit = ch; st.prefix = "";
+      } else if (lprefix === "y" && lch === "e") {
+        emit = cased("i") + small_r + ch; st.prefix = "";
+      } else if (lprefix === "w" && (lch === "i" || lch === "e")) {
+        emit = cased("u") + small_r + ch; st.prefix = "";
+      } else if (st.prefix) {
+        const first = st.prefix[0], retry = st.prefix.slice(1) + ch;
+        st.prefix = "";
+        pushR2k(st, first, out);
+        if (retry === "") q.unshift(""); else q.unshift(...retry);
+        continue;
+      } else {
+        pushR2k(st, ch, out); continue;
+      }
+      for (const c of emit) pushR2k(st, c, out);
+    }
+    return out;
+  }
+  function toP6Bytes(item) {
+    if (item.ch === BACKSPACE_A || item.ch === RUBOUT_A) return [0x08];
+    const idx = ALL_K.indexOf(item.ch);
+    if (idx >= 0) {
+      let c = 0xA1 + idx;
+      if (!item.upper && c >= 0xA6 && c <= 0xDD && c !== 0xB0) {
+        c = (c <= 0xBF) ? (c - 0x20) : (c + 0x20);
+      }
+      return [c];
+    }
+    if (item.ch === "\n" || item.ch === "\r") return [0x0D];
+    const code = item.ch.charCodeAt(0);
+    return (code > 0 && code <= 0xFF) ? [code] : [];
+  }
+  return { createState, pending, push, toP6Bytes };
+})();
+
 
 /* 9. UI CONTROLS, TOASTS, TAPE POSITION/SEEK, SCREEN EXPORT, STATE SNAPSHOT / HISTORY API & DEBUGGER */
 (function() {
@@ -3018,9 +3247,10 @@ const emu = new PC6001();
     const lbl = document.getElementById("lbl-kana-clean");
     const kbLed = document.getElementById("kb-kana-led");
     const kanaBtn = document.getElementById("btn-kana-led");
+    const pend = window.getR2hPending ? window.getR2hPending() : "";
     const capText = (emu.sub.layout === "us")
       ? "ALT CHAR"
-      : (emu.sub.kanaActive && emu.sub.katakanaMode ? "カナ" : "かな");
+      : (emu.sub.r2hSelected ? ((emu.sub.kanaActive && pend) ? pend : "R›ｶﾅ") : (emu.sub.kanaActive && emu.sub.katakanaMode ? "カナ" : "かな"));
     if (lbl) lbl.textContent = capText;
     const on = !!emu.sub.kanaActive;
     if (kana) {
@@ -4128,7 +4358,7 @@ const emu = new PC6001();
   const getPersp = () => {
     const v = viewSel.value;
     if (v === "basic") return { size: 0x4000, base: 0, rw: false, read: (a) => emu.mem.basicRom[a], write: () => {} };
-    if (v === "cg") return { size: 0x1000, base: 0, rw: true, read: (a) => emu.mem.cgRom[a], write: (a, b) => { emu.mem.cgRom[a] = b; } };
+    if (v === "cg") return { size: 0x1000, base: 0, rw: true, read: (a) => emu.mem.cgRom[a], write: (a, b) => { emu.mem.cgRom[a] = b; emu.mem.vramSeq++; } };
     if (v === "base") return { size: 0x4000, base: 0xC000, rw: true, read: (a) => emu.mem.baseRam[a], write: (a, b) => { emu.mem.baseRam[a] = b; } };
     if (v === "ext") return { size: 0x4000, base: 0x8000, rw: true, read: (a) => emu.mem.extRam[a], write: (a, b) => { emu.mem.extRam[a] = b; } };
     if (v === "cart") {
@@ -4571,12 +4801,14 @@ const emu = new PC6001();
     sel.a = sel.b = sel.drag = null;
     sel.active = false;
     sel.mode = "text";
+    window._selActive = false;
     selectionBar.style.display = "none";
     repaintTextSelection();
   }
   window.clearTextSelection = clearSelection;
 
   function drawState() {
+    window._selActive = !!sel.active;
     repaintTextSelection();
     positionSelectionBar();
   }
@@ -5091,8 +5323,35 @@ const emu = new PC6001();
     }
   }
 
+  let r2hSt = window.R2H ? window.R2H.createState() : null;
+  const isR2hActive = () => !!(emu.sub.layout === "jp" && emu.sub.r2hSelected && emu.sub.kanaActive && r2hSt);
+  window.getR2hPending = () => (r2hSt ? window.R2H.pending(r2hSt) : "");
+  function emitR2hItems(items) {
+    for (const it of items) {
+      for (const b of window.R2H.toP6Bytes(it)) emu.sub.enqueueRaw(b, 0x02);
+    }
+  }
+  function flushR2hToEmu() {
+    if (!r2hSt) return;
+    const items = window.R2H.push(r2hSt, "");
+    if (items.length) emitR2hItems(items);
+  }
+  window.resetR2hState = () => { if (r2hSt) r2hSt = window.R2H.createState(); };
+  window.flushR2hToEmu = flushR2hToEmu;
+  function feedR2hChar(ch) {
+    if (!r2hSt) return false;
+    const items = window.R2H.push(r2hSt, ch);
+    emitR2hItems(items);
+    if (window.updateLeds) window.updateLeds();
+    if (oskOpen) updateOskLegendsInPlace();
+    return true;
+  }
+
   function syncPhysModsFromEvent(e) {
-    const ns = !!e.shiftKey, nc = !!e.ctrlKey, ng = !!e.altKey;
+    const isAltGr = !!((e.getModifierState && e.getModifierState("AltGraph")) || (e.type !== "keyup" && e.key === "AltGraph"));
+    const ns = !!e.shiftKey;
+    const nc = !!(e.ctrlKey && !isAltGr);
+    const ng = !!(e.altKey || isAltGr);
     if (ns !== physMods.shift || nc !== physMods.ctrl || ng !== physMods.graph) {
       physMods.shift = ns; physMods.ctrl = nc; physMods.graph = ng;
       syncSubHeld();
@@ -5227,6 +5486,27 @@ const emu = new PC6001();
         }
       }
     }
+    if (isR2hActive() && !effCtrl() && !effGraph() && !e.metaKey) {
+      if (e.key === "Backspace" || e.key === "Delete") {
+        e.preventDefault();
+        feedR2hChar("\b");
+        consumeOneShotMods();
+        return;
+      }
+      if (e.key && e.key.length === 1) {
+        let ch = e.key;
+        if (effShift() && !e.shiftKey) {
+          const sh = { "1":"!","2":"@","3":"#","4":"$","5":"%","6":"^","7":"&","8":"*","9":"(","0":")","-":"_","=":"+","[":"{","]":"}","\\":"|",";":":","'":'"',",":"<",".":">","/":"?" };
+          if (ch >= "a" && ch <= "z") ch = ch.toUpperCase();
+          else if (sh[ch]) ch = sh[ch];
+        }
+        e.preventDefault();
+        feedR2hChar(ch);
+        consumeOneShotMods();
+        return;
+      }
+      if (window.getR2hPending()) flushR2hToEmu();
+    }
     const code = mapPhysicalKeyToCode(e);
     if (code) {
       e.preventDefault();
@@ -5352,7 +5632,7 @@ const emu = new PC6001();
     }
 
     if (MOD_KEYS.has(e.key)) {
-      if (e.key === "Alt") e.preventDefault();
+      if (e.key === "Alt" || e.key === "AltGraph") e.preventDefault();
       if (HELD_BITS[e.key]) { physHeldMask |= HELD_BITS[e.key]; syncSubHeld(); }
       return;
     }
@@ -5477,11 +5757,14 @@ const emu = new PC6001();
     for (const ch of val) {
       const ascii = /^[\x20-\x7e]$/.test(ch);
       if (ascii && effGraph()) {
+        if (isR2hActive()) flushR2hToEmu();
         const id = ch.toUpperCase();
         const g = jp ? (JP_GRAPH_MAP[id] || (id === "\\" ? JP_GRAPH_MAP["¥"] : null)) : null;
         const u = jp ? undefined : (ch !== ch.toLowerCase() ? US_GRAPH_SHIFT_MAP : US_GRAPH_MAP)[id];
         const b = g ? g[0] : u;
         if (b !== undefined) emu.sub.enqueueRaw(b, b <= 0x1F ? 0x14 : 0x02);
+      } else if (ascii && isR2hActive()) {
+        feedR2hChar(ch);
       } else if (ascii && emu.sub.kanaActive) emu.sub.enqueueKey(ch.charCodeAt(0));
       else emu.sub.enqueueP6Sequence(window.p6Encode(ch === "\n" ? "\r" : ch, jp));
     }
@@ -5520,8 +5803,13 @@ const emu = new PC6001();
 
   function resolveKeyActionAndLegend(k1, k2) {
     if (k2 === "kana") {
-      const cap = (emu.sub.layout === "us") ? "ALT CHAR" : (emu.sub.katakanaMode ? "カナ" : "かな");
-      const tip = (emu.sub.layout === "us") ? "Physical/OS key: F10 (ALT CHAR toggle)" : "Physical/OS key: F10 (Shift+F10 toggles カナ/かな)";
+      const pend = window.getR2hPending ? window.getR2hPending() : "";
+      const cap = (emu.sub.layout === "us")
+        ? "ALT CHAR"
+        : (emu.sub.r2hSelected ? ((emu.sub.kanaActive && pend) ? pend : "R›ｶﾅ") : (emu.sub.katakanaMode ? "カナ" : "かな"));
+      const tip = (emu.sub.layout === "us")
+        ? "Physical/OS key: F10 (ALT CHAR toggle)"
+        : "Physical/OS key: F10 (long-press/right-click: Aa / かな / カナ / R›ｶﾅ)";
       return { label: cap, type: "kana", tip };
     }
     if (k2 === "mod" || typeof k2 === "number") {
@@ -5553,7 +5841,7 @@ const emu = new PC6001();
         }
       }
     }
-    if (emu.sub.kanaActive) {
+    if (emu.sub.kanaActive && !isR2hActive()) {
       const ac = rawChar.charCodeAt(0);
       let leg = jp ? jpKanaLegend(ac) : usAltLegend(ac);
       if (leg && jp) leg = leg.replace(/[\u3099\uFF9E]/, emu.sub.katakanaMode ? "\uFF9E" : "\u309B").replace(/[\u309A\uFF9F]/, emu.sub.katakanaMode ? "\uFF9F" : "\u309C");
@@ -5603,7 +5891,25 @@ const emu = new PC6001();
     const oskKeyId = (k2 === "kana") ? "KANA" : ((k1 === "" && k2 === "_") ? "_" : k1);
     window._explicitOskKey = oskKeyId;
     try {
+      if (Array.isArray(k2)) {
+        if (isR2hActive() && window.getR2hPending()) flushR2hToEmu();
+        for (const c of k2) emu.sub.enqueueKey(c);
+        if (!isRepeat) consumeOneShotMods();
+        return;
+      }
       if (typeof k2 === "number") {
+        if (isR2hActive() && !effCtrl() && !effGraph()) {
+          if (k2 === 0x08) {
+            if (!isRepeat) { feedR2hChar("\b"); consumeOneShotMods(); }
+            return;
+          }
+          if (k2 === 0x20) {
+            feedR2hChar(" ");
+            if (!isRepeat) consumeOneShotMods();
+            return;
+          }
+          if (window.getR2hPending()) flushR2hToEmu();
+        }
         let code = k2;
         if (code >= 0xF0 && code <= 0xF4 && effShift()) code += 5;
         emu.sub.enqueueKey(code);
@@ -5612,12 +5918,18 @@ const emu = new PC6001();
       }
       const info = resolveKeyActionAndLegend(k1, k2);
       if (info.byte !== undefined) {
+        if (isR2hActive() && window.getR2hPending()) flushR2hToEmu();
         if (k1 === "HOME/CLR" && effGraph() && emu.sub.layout !== "us") { emu.sub.enqueueRaw(0x0C, 0x14); if (!isRepeat) consumeOneShotMods(); return; }
         if (info.byte > 0) emu.sub.enqueueRaw(info.byte, info.vec || 0x02);
       } else if (info.ascii !== undefined) {
-        let code = info.ascii;
-        if (effCtrl() && code >= 64 && code <= 122) code &= 0x1F;
-        emu.sub.enqueueKey(code);
+        if (isR2hActive() && !effCtrl() && !effGraph()) {
+          feedR2hChar(String.fromCharCode(info.ascii));
+        } else {
+          if (isR2hActive() && window.getR2hPending()) flushR2hToEmu();
+          let code = info.ascii;
+          if (effCtrl() && code >= 64 && code <= 122) code &= 0x1F;
+          emu.sub.enqueueKey(code);
+        }
       }
       if (!isRepeat) consumeOneShotMods();
     } finally {
@@ -5698,6 +6010,7 @@ const emu = new PC6001();
         old.forEach((b) => b.remove());
         for (const [k1, k2, st] of extraKeys()) { const b = makeButton(k1, k2, st, "4px 6px", "10px", "1"); b.dataset.extraReg = "1"; row.insertBefore(b, anchor); }
         oskBtnRefs = oskBtnRefs.filter((ref) => ref.btn.isConnected);
+        if (window.arrangeOskPlate) window.arrangeOskPlate();
         window.dispatchEvent(new Event("resize"));
       }
     }
@@ -5729,14 +6042,10 @@ const emu = new PC6001();
   ];
 
   function getExtraRows() {
-    const jp = emu.sub.layout !== "us";
-    const regExclusive = jp
-      ? [["¥","|","alpha"],["^","~","alpha"],["@","`","alpha"],[":","*","alpha"],["\\","_","alpha"],["[","{","alpha"],["]","}","alpha"],["かな","kana","orange"]]
-      : [["\\","|","alpha"],["¥",0x5C,"alpha"],["^","~","alpha"],["_",0x5F,"alpha"],["[","{","alpha"],["]","}","alpha"],[":","=","alpha"],["ALT CHAR","kana","orange"]];
     return [
-      [["ESC",0x1B,"dark"],["F1",0xF0,"fn"],["F2",0xF1,"fn"],["F3",0xF2,"fn"],["F4",0xF3,"fn"],["F5",0xF4,"fn"],["STOP",0x03,"dark"],["HOME/CLR",0x0C,"dark"],["INS",0x12,"dark"],["DEL",0x08,"dark"]],
-      [["SPACE",0x20,"alpha"],["TAB",0x09,"dark"],["CTRL","mod","dark"],["SHIFT","mod","dark"],["GRAPH","mod","dark"],["RETURN",0x0D,"dark"],["PAGE",0x0B,"dark"]],
-      extraKeys()
+      [["ESC",0x1B,"dark"],["F1",0xF0,"fn"],["F2",0xF1,"fn"],["F3",0xF2,"fn"],["F4",0xF3,"fn"],["F5",0xF4,"fn"],["STOP",0x03,"dark"],["HOME/CLR",0x0C,"dark"],["DEL",0x08,"dark"]],
+      [["SHIFT","mod","dark"],["TAB",0x09,"dark"],["CTRL","mod","dark"],["GRAPH","mod","dark"],["PAGE",0x0B,"dark"]],
+      [["SPACE",0x20,"alpha"], ...extraKeys()]
     ];
   }
 
@@ -5758,19 +6067,20 @@ const emu = new PC6001();
     const graphBtn = makeButton("GRAPH", "mod", "dark", padPx, fszPx, "1");
     graphBtn.dataset.x = "1"; graphBtn.dataset.y = "4"; graphBtn.dataset.w = "1"; graphBtn.dataset.full = "1,1";
 
-    pBtn.dataset.x = "2"; pBtn.dataset.y = "4"; pBtn.dataset.w = "1"; pBtn.dataset.full = "2,1";
-
     const spaceBtn = makeButton("SPACE", 0x20, "alpha", padPx, fszPx, "1");
-    spaceBtn.dataset.x = "3"; spaceBtn.dataset.y = "4"; spaceBtn.dataset.w = "4"; spaceBtn.dataset.full = "3,4";
+    spaceBtn.dataset.x = "2"; spaceBtn.dataset.y = "4"; spaceBtn.dataset.w = "4"; spaceBtn.dataset.full = "2,4";
 
     const caretBtn = makeButton("^", "_", "alpha", padPx, fszPx, "1");
-    caretBtn.dataset.x = "7"; caretBtn.dataset.y = "4"; caretBtn.dataset.w = "1"; caretBtn.dataset.full = "7,1";
+    caretBtn.dataset.x = "6"; caretBtn.dataset.y = "4"; caretBtn.dataset.w = "1"; caretBtn.dataset.full = "6,1";
 
     const lbBtn = makeButton("[", "[", "alpha", padPx, fszPx, "1");
-    lbBtn.dataset.x = "8"; lbBtn.dataset.y = "4"; lbBtn.dataset.w = "1"; lbBtn.dataset.full = "8,1";
+    lbBtn.dataset.x = "7"; lbBtn.dataset.y = "4"; lbBtn.dataset.w = "1"; lbBtn.dataset.full = "7,1";
 
     const rbBtn = makeButton("]", "]", "alpha", padPx, fszPx, "1");
-    rbBtn.dataset.x = "9"; rbBtn.dataset.y = "4"; rbBtn.dataset.w = "1"; rbBtn.dataset.full = "9,1";
+    rbBtn.dataset.x = "8"; rbBtn.dataset.y = "4"; rbBtn.dataset.w = "1"; rbBtn.dataset.full = "8,1";
+
+    const slashBtn = makeButton("/", "?", "alpha", padPx, fszPx, "1");
+    slashBtn.dataset.x = "9"; slashBtn.dataset.y = "4"; slashBtn.dataset.w = "1"; slashBtn.dataset.full = "9,1";
 
     const lBtn = makeButton("←", 0x1D, "dark", padPx, fszPx, "1");
     lBtn.dataset.x = "10"; lBtn.dataset.y = "4"; lBtn.dataset.w = "1"; lBtn.dataset.full = "10,1";
@@ -5779,14 +6089,14 @@ const emu = new PC6001();
     const rBtn = makeButton("→", 0x1C, "dark", padPx, fszPx, "1");
     rBtn.dataset.x = "12"; rBtn.dataset.y = "4"; rBtn.dataset.w = "1"; rBtn.dataset.full = "12,1";
 
-    const row4 = [fnBtn, graphBtn, pBtn, spaceBtn, caretBtn, lbBtn, rbBtn, lBtn, dBtn, rBtn];
+    const row4 = [fnBtn, graphBtn, spaceBtn, caretBtn, lbBtn, rbBtn, slashBtn, lBtn, dBtn, rBtn];
     row4.forEach((b) => plate.appendChild(b));
     kb.appendChild(plate);
 
     const c = (k1, k2 = "", st = "alpha") => [k1, k2, st];
     const d = (k1, code) => [k1, code, "dark"];
     const letters = (t) => [...t].map((ch) => c(ch.toUpperCase(), ch));
-    const lit = (ch) => c(ch, ch.charCodeAt(0));
+    const chFn = (ch) => c(ch, ch);
     let dynamicEls = [], lastSig = "";
 
     compactRefresh = () => {
@@ -5804,14 +6114,14 @@ const emu = new PC6001();
         ? [d("STOP", 0x03), ...[1, 2, 3, 4, 5].map((i) => ["F" + i, 0xEF + i, "fn"]), ...[6, 7, 8, 9, 10].map((i) => ["F" + i, 0xEF + i, "fn"]), d("HOME/CLR", 0x0C)]
         : [first, ..."1234567890".split("").map((k, i) => c(k, "!\"#$%&'()"[i] || "")), c("-", "=")];
       const r1Items = fnOn
-        ? [d("TAB", 0x09), ...[..."!\"#$%&'()="].map(lit), d("PAGE", 0x0B), d("INS", 0x12)]
+        ? [d("TAB", 0x09), ...[..."!\"#$%&'()="].map(chFn), d("PAGE", 0x0B), d("INS", 0x12)]
         : [d("TAB", 0x09), ...letters("qwertyuiop"), c("@", "@"), d("DEL", 0x08)];
       const r2Items = fnOn
-        ? [c("CTRL", "mod", "dark"), c(jp ? "¥" : "\\", jp ? "¥" : "\\"), ...[..."|~`{}+*<>?"].map(lit), d("RETURN", 0x0D)]
+        ? [c("CTRL", "mod", "dark"), c(jp ? "¥" : "\\", jp ? "¥" : "\\"), ...[..."|~`{}+*<>?"].map(chFn), d("RETURN", 0x0D)]
         : [c("CTRL", "mod", "dark"), ...letters("asdfghjkl"), c(";", "+"), c(":", "*"), d("RETURN", 0x0D)];
       const r3Items = fnOn
-        ? [c("SHIFT", "mod", "dark"), d("ESC", 0x1B), ...[...'_-^@:;,./'].map(lit), d("↑", 0x1E), c(jp ? "かな" : "ALT CHAR", "kana", "orange")]
-        : [c("SHIFT", "mod", "dark"), ...letters("zxcvbnm"), c(",", "<"), c(".", ">"), c("/", "?"), d("↑", 0x1E), c(jp ? "かな" : "ALT CHAR", "kana", "orange")];
+        ? [c("SHIFT", "mod", "dark"), d("ESC", 0x1B), ...[...'_-^@:;,.'].map(chFn), d("↑", 0x1E), c(jp ? "かな" : "ALT CHAR", "kana", "orange")]
+        : [c("SHIFT", "mod", "dark"), ...letters("zxcvbnm"), c(",", "<"), c(".", ">"), d("↑", 0x1E), c(jp ? "かな" : "ALT CHAR", "kana", "orange")];
 
       const place = (el, x, y, w) => {
         el.dataset.x = String(x); el.dataset.y = String(y); el.dataset.w = String(w);
@@ -5820,17 +6130,18 @@ const emu = new PC6001();
         dynamicEls.push(el);
       };
       r0Items.forEach((spec, idx) => place(makeButton(spec[0], spec[1], spec[2], padPx, fszPx, "1"), idx, 0, 1));
-      place(topRight, 12, 0, 1);
+      place(pBtn, 12, 0, 1);
+      place(topRight, 13, 0, 1);
 
       let rx = 0;
       r1Items.forEach((spec, idx) => {
-        const w = idx === 0 ? 1.4 : (idx === r1Items.length - 1 ? 2.1 : 1);
+        const w = idx === 0 ? 1.4 : (idx === r1Items.length - 1 ? 1.1 : 1);
         place(makeButton(spec[0], spec[1], spec[2], padPx, fszPx, "1"), rx, 1, w);
         rx += w;
       });
       rx = 0;
       r2Items.forEach((spec, idx) => {
-        const w = idx === 0 ? 1.6 : (idx === r2Items.length - 1 ? 1.9 : 1);
+        const w = idx === 0 ? 1.5 : (idx === r2Items.length - 1 ? 1.0 : 1);
         place(makeButton(spec[0], spec[1], spec[2], padPx, fszPx, "1"), rx, 2, w);
         rx += w;
       });
@@ -5854,8 +6165,8 @@ const emu = new PC6001();
     plate.dataset.layout = "game";
     plate.style.cssText = "position:relative;flex:none";
 
-    const place = (el, x, y, w, sideTag = "") => {
-      el.dataset.x = String(x); el.dataset.y = String(y); el.dataset.w = String(w);
+    const place = (el, x, y, w, h = 1, sideTag = "") => {
+      el.dataset.x = String(x); el.dataset.y = String(y); el.dataset.w = String(w); el.dataset.h = String(h);
       el.dataset.full = `${x},${w}`;
       if (sideTag) el.dataset.gameSide = sideTag;
       plate.appendChild(el);
@@ -5885,20 +6196,36 @@ const emu = new PC6001();
     place(makeButton("N", "n", "alpha", padPx, fszPx, "1"), 5, 2, 2);
     place(makeButton("RETURN", 0x0D, "dark", padPx, fszPx, "1"), 3, 3, 4);
 
-    const upEl = place(makeButton("↑", 0x1E, "dark", padPx, fszPx, "1"), 1, 1, 1, "dpad");
-    const leftEl = place(makeButton("←", 0x1D, "dark", padPx, fszPx, "1"), 0, 2, 1, "dpad");
-    const rightEl = place(makeButton("→", 0x1C, "dark", padPx, fszPx, "1"), 2, 2, 1, "dpad");
-    const downEl = place(makeButton("↓", 0x1F, "dark", padPx, fszPx, "1"), 1, 3, 1, "dpad");
-    const shEl = place(makeButton("SHIFT", "mod", "dark", padPx, fszPx, "1"), 7, 2, 3, "act");
-    const spEl = place(makeButton("SPACE", 0x20, "alpha", padPx, fszPx, "1"), 7, 3, 3, "act");
+    // 4 corner 1u diagonals (chord adjacent cardinal directions) + 4 inward-extending cardinals with small central dead zone
+    const ulEl = place(makeButton("↖", [0x1E, 0x1D], "dark", padPx, fszPx, "1"), 0, 1, 1, 1, "dpad");
+    const urEl = place(makeButton("↗", [0x1E, 0x1C], "dark", padPx, fszPx, "1"), 2, 1, 1, 1, "dpad");
+    const dlEl = place(makeButton("↙", [0x1F, 0x1D], "dark", padPx, fszPx, "1"), 0, 3, 1, 1, "dpad");
+    const drEl = place(makeButton("↘", [0x1F, 0x1C], "dark", padPx, fszPx, "1"), 2, 3, 1, 1, "dpad");
+
+    const upEl = place(makeButton("↑", 0x1E, "dark", padPx, fszPx, "1"), 1, 1, 1, 1.42, "dpad");
+    const leftEl = place(makeButton("←", 0x1D, "dark", padPx, fszPx, "1"), 0, 2, 1.42, 1, "dpad");
+    const rightEl = place(makeButton("→", 0x1C, "dark", padPx, fszPx, "1"), 1.58, 2, 1.42, 1, "dpad");
+    const downEl = place(makeButton("↓", 0x1F, "dark", padPx, fszPx, "1"), 1, 2.58, 1, 1.42, "dpad");
+
+    upEl.dataset.ext = "d"; upEl.style.clipPath = "polygon(0 0, 100% 0, 100% 70%, 50% 100%, 0 70%)";
+    downEl.dataset.ext = "u"; downEl.style.clipPath = "polygon(50% 0, 100% 30%, 100% 100%, 0 100%, 0 30%)";
+    leftEl.dataset.ext = "r"; leftEl.style.clipPath = "polygon(0 0, 70% 0, 100% 50%, 70% 100%, 0 100%)";
+    rightEl.dataset.ext = "l"; rightEl.style.clipPath = "polygon(30% 0, 100% 0, 100% 100%, 30% 100%, 0 50%)";
+
+    const shEl = place(makeButton("SHIFT", "mod", "dark", padPx, fszPx, "1"), 7, 2, 3, 1, "act");
+    const spEl = place(makeButton("SPACE", 0x20, "alpha", padPx, fszPx, "1"), 7, 3, 3, 1, "act");
 
     kb.appendChild(plate);
     const updateGameSides = () => {
       const padX = gameLeft ? 7 : 0;
       const actX = gameLeft ? 0 : 7;
+      ulEl.dataset.x = String(padX); ulEl.dataset.full = `${padX},1`;
+      urEl.dataset.x = String(padX + 2); urEl.dataset.full = `${padX + 2},1`;
+      dlEl.dataset.x = String(padX); dlEl.dataset.full = `${padX},1`;
+      drEl.dataset.x = String(padX + 2); drEl.dataset.full = `${padX + 2},1`;
       upEl.dataset.x = String(padX + 1); upEl.dataset.full = `${padX + 1},1`;
-      leftEl.dataset.x = String(padX); leftEl.dataset.full = `${padX},1`;
-      rightEl.dataset.x = String(padX + 2); rightEl.dataset.full = `${padX + 2},1`;
+      leftEl.dataset.x = String(padX); leftEl.dataset.full = `${padX},1.42`;
+      rightEl.dataset.x = String(padX + 1.58); rightEl.dataset.full = `${padX + 1.58},1.42`;
       downEl.dataset.x = String(padX + 1); downEl.dataset.full = `${padX + 1},1`;
       shEl.dataset.x = String(actX); shEl.dataset.full = `${actX},3`;
       spEl.dataset.x = String(actX); spEl.dataset.full = `${actX},3`;
@@ -5949,7 +6276,7 @@ const emu = new PC6001();
         if (window.updateLeds) window.updateLeds();
       };
     } else {
-      const oskBit = (k1 === "SPACE") ? 0x80 : (k1 === "←" ? 0x20 : (k1 === "→" ? 0x10 : (k1 === "↓" ? 0x08 : (k1 === "↑" ? 0x04 : (k1 === "STOP" ? 0x02 : 0)))));
+      const oskBit = (k1 === "SPACE") ? 0x80 : (k1 === "←" ? 0x20 : (k1 === "→" ? 0x10 : (k1 === "↓" ? 0x08 : (k1 === "↑" ? 0x04 : (k1 === "↖" ? (0x04 | 0x20) : (k1 === "↗" ? (0x04 | 0x10) : (k1 === "↙" ? (0x08 | 0x20) : (k1 === "↘" ? (0x08 | 0x10) : (k1 === "STOP" ? 0x02 : 0)))))))));
       // Real PC-6001 sub-CPU repeats held keys after 500ms every 50ms, EXCEPT KANA, PAGE, STOP, F1-F5, and modifiers.
       const isRepeatable = (k2 !== "kana") && (k1 !== "PAGE") && (k1 !== "STOP") && !/^F[1-5]$/.test(k1);
       const keyHoldId = b.dataset.oskKey;
@@ -5964,6 +6291,7 @@ const emu = new PC6001();
           if (window._touchOskActive) window._touchOskActive.delete(keyHoldId);
         }
         if (oskBit && (oskHeldMask & oskBit)) releaseHeldBitWithFloor(true, oskBit);
+        if (window.syncOskLiveHighlights) window.syncOskLiveHighlights();
       };
       if (window._oskRepeatStoppers) window._oskRepeatStoppers.push((e) => { if (!e || activePtrs.has(e.pointerId)) stopRepeat(e); });
       b.onpointerdown = (e) => {
@@ -5982,6 +6310,7 @@ const emu = new PC6001();
           window._touchOskActive.add(keyHoldId);
         }
         handleOskKey(k1, k2, false);
+        if (window.syncOskLiveHighlights) window.syncOskLiveHighlights();
         if (isRepeatable) {
           if (repDelayTimer) clearTimeout(repDelayTimer);
           if (repInterval) clearInterval(repInterval);
@@ -6365,9 +6694,9 @@ const emu = new PC6001();
         rDiv.appendChild(makeArrowCluster(padPx, fszPx));
       } else {
         for (const [k1, k2, st] of row) {
-          const fg = (k1 === "SPACE") ? (isExtra ? "1" : "6") : ((k1 === "RETURN" || k1 === "SHIFT") ? "1.6" : "1");
+          const fg = (k1 === "SPACE") ? (isExtra ? "1" : "6") : ((!isExtra && (k1 === "RETURN" || k1 === "SHIFT")) ? "1.6" : "1");
           const key = makeButton(k1, k2, st, padPx, fszPx, fg);
-          if (isExtra && rIdx === 2) key.dataset.extraReg = "1";
+          if (isExtra && rIdx === 2 && k1 !== "SPACE") key.dataset.extraReg = "1";
           rDiv.appendChild(key);
         }
         if (isExtra && rIdx === 0) {
@@ -6377,21 +6706,22 @@ const emu = new PC6001();
           sp.append(modeBtn, makeButton("↑", 0x1E, "orange", padPx, fszPx, "1"), hideBtn);
           rDiv.appendChild(sp);
         } else if (isExtra && rIdx === 1) {
-          // Middle row around cursor tee: [Move?] [←] [↓] [→]
+          // Middle row: [INS] [←] [↓] [→]
           const grp = document.createElement("span");
           grp.style.cssText = "margin-left:auto;display:inline-flex;gap:3px;align-items:center";
           if (mvBtn) grp.appendChild(mvBtn);
           grp.append(
+            makeButton("INS", 0x12, "dark", padPx, fszPx, "1"),
             makeButton("←", 0x1D, "orange", padPx, fszPx, "1"),
             makeButton("↓", 0x1F, "orange", padPx, fszPx, "1"),
             makeButton("→", 0x1C, "orange", padPx, fszPx, "1")
           );
           rDiv.appendChild(grp);
         } else if (isExtra && rIdx === 2) {
-          // Bottom row under cursor tee: [Paste] [Import] [OS KB]
+          // Bottom row: [SPACE] [symbols...] [Kana/Alt] [RETURN] [PASTE/IMPORT] [OS KB]
           const botGrp = document.createElement("span");
           botGrp.style.cssText = "margin-left:auto;display:inline-flex;gap:3px;align-items:center";
-          botGrp.append(pBtn);
+          botGrp.append(makeButton("RETURN", 0x0D, "dark", padPx, fszPx, "1"), pBtn);
           if (osBtn) botGrp.appendChild(osBtn);
           rDiv.appendChild(botGrp);
         }
@@ -6576,7 +6906,18 @@ const emu = new PC6001();
   }
 
   window.pressKanaKey = (withShift) => {
-    if (withShift && emu.sub.layout !== "us") {
+    if (emu.sub.layout !== "us" && emu.sub.r2hSelected) {
+      if (emu.sub.kanaActive) {
+        if (window.flushR2hToEmu) window.flushR2hToEmu();
+        if (window.resetR2hState) window.resetR2hState();
+        emu.sub.kanaActive = false;
+        emu.sub.katakanaMode = false;
+      } else {
+        if (window.resetR2hState) window.resetR2hState();
+        emu.sub.kanaActive = true;
+        emu.sub.katakanaMode = false;
+      }
+    } else if (withShift && emu.sub.layout !== "us") {
       emu.sub.katakanaMode = emu.sub.kanaActive ? !emu.sub.katakanaMode : true;
       emu.sub.kanaActive = true;
     } else {
@@ -6643,7 +6984,7 @@ const emu = new PC6001();
   let slCanvas = null, slH = 0;
   vdg.present = function(...args) {
     present.apply(this, args);
-    if (!box.checked || window._scanlinesFit === false) return;
+    if (this._skippedPresent || !box.checked || window._scanlinesFit === false) return;
     const c = this.canvas, g = c.getContext("2d");
     if (!slCanvas || slH !== c.height) {
       slH = c.height;
@@ -6694,7 +7035,7 @@ const emu = new PC6001();
 
 /* KEYCAP COLOURS after the real machines. Borders are left alone: they show latched modifiers. */
 (function() {
-  const ORANGE = /^([\u21E7\u2303\u25A6\u23CE\u238B\u21E5\u2196\u25A0\u25FC\u2380\u2326\u21C5\u2325]|F\d|ESC|TAB|CTRL|SHIFT|RETURN|GRAPH|HOME|STOP|INS|DEL|PAGE|ALT|\u304B\u306A|\u30AB\u30CA|[\u2190-\u2193])/;
+  const ORANGE = /^([\u21E7\u2303\u25A6\u23CE\u238B\u21E5\u2196-\u2199\u25A0\u25FC\u2380\u2326\u21C5\u2325]|F\d|ESC|TAB|CTRL|SHIFT|RETURN|GRAPH|HOME|STOP|INS|DEL|PAGE|ALT|\u304B\u306A|\u30AB\u30CA|[\u2190-\u2193])/;
   const st = document.createElement("style");
   st.textContent = "#mini-kb{background:rgba(66,58,50,.92)!important}" +
     "#mini-kb button[data-cap=orange]{background:#bc4229!important;color:#fff!important}" +
@@ -6749,19 +7090,22 @@ const emu = new PC6001();
 (function() {
   let menu = null, items = [], sel = 0, press = null;
   const down = new Set();
-  const isKana = (b) => b && (b.id === "btn-kana-led" || (b.closest("#mini-kb") && /\u304B\u306A|\u30AB\u30CA|ALT/.test(b.textContent)));
-  const states = () => emu.sub.layout === "jp" ? [["Aa", 0, 0], ["\u304B\u306A", 1, 0], ["\u30AB\u30CA", 1, 1]] : [["Aa", 0, 0], ["ALT CHAR", 1, 0]];
+  const isKana = (b) => b && (b.id === "btn-kana-led" || (b.closest("#mini-kb") && b.dataset.oskKey === "KANA"));
+  const states = () => emu.sub.layout === "jp" ? [["Aa", 0, 0, false], ["\u304B\u306A", 1, 0, false], ["\u30AB\u30CA", 1, 1, false], ["R\u203A\uFF76\uFF85", 1, 0, true]] : [["Aa", 0, 0, false], ["ALT CHAR", 1, 0, false]];
   const close = () => { if (menu) menu.remove(); menu = null; };
   const choose = (i) => {
-    const [, kana, kata] = states()[i];
+    const [, kana, kata, r2h] = states()[i];
+    if (emu.sub.r2hSelected && emu.sub.kanaActive && (!r2h || !kana) && window.flushR2hToEmu) window.flushR2hToEmu();
+    if (window.resetR2hState) window.resetR2hState();
+    emu.sub.r2hSelected = !!r2h;
     emu.sub.kanaActive = !!kana; emu.sub.katakanaMode = !!kata;
     close(); window.updateLeds(); window.rebuildOsk();
   };
   const paint = () => items.forEach((b, i) => b.style.outline = i === sel ? "3px solid #fe6" : "none");
   const open = (anchor) => {
     close();
-    const list = states(), now = emu.sub.kanaActive ? (emu.sub.katakanaMode ? 2 : 1) : 0, r = anchor.getBoundingClientRect();
-    sel = list.length === 3 ? [1, 2, 1][now] : 1 - now;
+    const list = states(), now = !emu.sub.kanaActive ? 0 : (emu.sub.r2hSelected ? 3 : (emu.sub.katakanaMode ? 2 : 1)), r = anchor.getBoundingClientRect();
+    sel = list.length === 4 ? [1, 2, 3, 1][now] : 1 - now;
     menu = document.createElement("div");
     menu.id = "key-picker";
     menu.style.cssText = "position:fixed;z-index:90;display:flex;gap:6px;padding:6px;background:#222;border:1px solid #889;border-radius:8px";
@@ -6910,19 +7254,24 @@ const emu = new PC6001();
 
     const plate = kb.querySelector(".plate");
     if (!plate && /^extra/i.test(curOskMode)) {
-      let u = Math.min(uTarget, (vpW - 24) / 12.6, (vpH * 0.66) / 6.2);
+      let u = Math.min(uTarget, (vpW - 24) / 12.0, (vpH * 0.66) / 3.5);
       const widest = Math.max(...[...kb.children].map((row) => row.querySelectorAll("button").length));
-      u = Math.min(u, (vpW - 24) / Math.max(1, widest + 0.4));
-      const need = Math.max(...[...kb.children].map((row) => [...row.querySelectorAll("button")].reduce((n, b) => n + ({ TAB: 1.4, CTRL: 1.6, SHIFT: 2, RETURN: 1.9 }[b.textContent.trim()] || 1), 0)));
+      u = Math.min(u, (vpW - 24) / Math.max(1, widest + 0.2));
+      const UNITS = { TAB: 1.4, CTRL: 1.6, "\u2303": 1.6 };
+      const need = Math.max(...[...kb.children].map((row) => [...row.querySelectorAll("button")].reduce((n, b) => {
+        if (b.dataset.oskUtil) return n + 1;
+        if (b.querySelector("#kb-kana-led")) return n + 2.0;
+        const t = b.textContent.trim();
+        return n + (UNITS[t] || UNITS[t[0]] || 1);
+      }, 0)));
       if (need * u > vpW - 24 && (vpW - 24) / need >= 30) u = (vpW - 24) / need;
       else if (need * u > vpW - 24) u = Math.min(u, 29.9);
-      const UNITS = { TAB: 1.4, CTRL: 1.6, SHIFT: 2, RETURN: 1.9, "\u23CE": 1.9, "\u2303": 1.6, "\u21E7": 2 };
       kb.querySelectorAll("[data-arrow-spacer]").forEach((s) => { s.style.width = (u - 3) + "px"; s.style.display = "inline-block"; });
       kb.querySelectorAll("button").forEach((b) => {
         const t = b.textContent.trim();
         const isKanaCap = !!b.querySelector("#kb-kana-led");
         const isUtil = !!b.dataset.oskUtil;
-        const w = isUtil ? 1 : (isKanaCap ? 2.1 : (/^F\d/.test(t) ? 1 : (UNITS[t] || UNITS[t[0]] || UNITS[t.replace(/[^A-Z].*$/, "")] || 1)));
+        const w = isUtil ? 1 : (isKanaCap ? 2.0 : (/^F\d/.test(t) ? 1 : (UNITS[t] || UNITS[t[0]] || 1)));
         const set = (p, v) => b.style.setProperty(p, v, "important");
         set("flex", "none"); set("width", (u < 30 ? 1 : w) * u - 3 + "px"); set("height", u - 3 + "px");
         set("min-width", "0"); set("padding", "0 1px"); set("font-size", Math.max(8, Math.round(u * (isUtil ? 0.22 : (/^F\d+$/.test(t) ? 0.31 : (b.textContent.replace(/[●¹🔒]/g, "").length > 2 ? 0.25 : 0.40))))) + "px");
@@ -6942,7 +7291,7 @@ const emu = new PC6001();
         width = 10; height = 4.05;
         u = Math.min(uTarget, (vpW - 24) / width, (vpH * 0.66) / height);
       } else if (layout === "compact") {
-        width = 14.5; height = 5.05;
+        width = 14.0; height = 5.05;
         u = Math.min(uTarget, (vpW - 24) / width, (vpH * 0.66) / height);
         if (u < 26) {
           const staggers = [0, 0.4, 0.6, 1.0, 0];
@@ -6986,12 +7335,20 @@ const emu = new PC6001();
       plate.style.height = height * u + "px";
       plate.querySelectorAll("button").forEach((b) => {
         const set = (p, v) => b.style.setProperty(p, v, "important");
+        const bh = +(b.dataset.h || 1);
         set("position", "absolute");
         set("left", (+b.dataset.x) * u + "px");
         set("top", (+b.dataset.y) * u + "px");
         set("width", (+b.dataset.w) * u - 3 + "px");
-        set("height", u - 3 + "px");
-        set("min-width", "0"); set("padding", "0 1px"); set("margin", "0");
+        set("height", bh * u - 3 + "px");
+        set("min-width", "0"); set("margin", "0");
+        const ext = b.dataset.ext;
+        if (ext) {
+          const pad = Math.round(u * 0.38) + "px";
+          set("padding", ext === "d" ? `0 1px ${pad} 1px` : ext === "u" ? `${pad} 1px 0 1px` : ext === "r" ? `0 ${pad} 0 1px` : `0 1px 0 ${pad}`);
+        } else {
+          set("padding", "0 1px");
+        }
         const txt = b.textContent.trim();
         set("font-size", Math.max(8, Math.round(u * (b.dataset.oskUtil ? 0.22 : (/^F\d+$/.test(txt) ? 0.31 : (b.textContent.replace(/[●¹🔒]/g, "").length > 2 ? 0.25 : 0.40))))) + "px");
       });
@@ -7767,12 +8124,12 @@ const emu = new PC6001();
       Escape: e.shiftKey ? "ESC" : "STOP", Pause: "STOP",
       F1: "F1", F2: "F2", F3: "F3", F4: "F4", F5: "F5",
       F10: "KANA", ShiftLeft: "SHIFT", ShiftRight: "SHIFT",
-      ControlLeft: "CTRL", ControlRight: "CTRL", AltLeft: "GRAPH", AltRight: "GRAPH"
+      ControlLeft: "CTRL", ControlRight: "CTRL", AltLeft: "GRAPH", AltRight: "GRAPH", AltGraph: "GRAPH"
     };
     if (named[code]) return named[code];
     if (k === "Shift") return "SHIFT";
     if (k === "Control") return "CTRL";
-    if (k === "Alt") return "GRAPH";
+    if (k === "Alt" || k === "AltGraph") return "GRAPH";
     if (k.length === 1 && !(e.ctrlKey || e.metaKey || e.altKey)) return mapAsciiToKeyId(k.charCodeAt(0));
     if (/^Key([A-Z])$/.test(code)) return code.slice(3);
     if (/^Digit([0-9])$/.test(code)) return code.slice(5);
@@ -7821,10 +8178,10 @@ const emu = new PC6001();
     const target = e.target;
     if (target && target.id !== "os-kb-bridge" && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) return;
     const id = mapEventToKeyId(e);
-    if (id) physHeldByCode.set(e.code || e.key, id);
+    if (id) { physHeldByCode.set(e.code || e.key, id); syncOskLiveHighlights(); }
   }, true);
   window.addEventListener("keyup", (e) => {
-    physHeldByCode.delete(e.code || e.key);
+    if (physHeldByCode.delete(e.code || e.key)) syncOskLiveHighlights();
   }, true);
   window.addEventListener("blur", () => physHeldByCode.clear());
 
@@ -7847,6 +8204,10 @@ const emu = new PC6001();
       if (t <= now) keyPulseUntil.delete(k);
       else heldSet.add(k);
     }
+    for (const [diag, vDir, hDir] of [["↖", "↑", "←"], ["↗", "↑", "→"], ["↙", "↓", "←"], ["↘", "↓", "→"]]) {
+      if (heldSet.has(diag)) { heldSet.add(vDir); heldSet.add(hDir); }
+      else if (heldSet.has(vDir) && heldSet.has(hDir)) { heldSet.add(diag); }
+    }
     const sig = [...heldSet].sort().join("|");
     if (sig === lastHeldSig) return;
     lastHeldSig = sig;
@@ -7856,6 +8217,7 @@ const emu = new PC6001();
     });
   }
 
+  window.syncOskLiveHighlights = syncOskLiveHighlights;
   let uiFrameCount = 0;
   window.onVideoFrameUi = () => {
     fill();
