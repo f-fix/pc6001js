@@ -869,7 +869,11 @@ class VDG {
     const dispH = fitOneToOne ? (targetH / dpr) : cssH;
     const scanFits = targetH >= this.H * 2;
     window._scanlinesFit = scanFits;
-    if (window.syncScaleAndScanlinesUi) window.syncScaleAndScanlinesUi({ fit: rawFit, actual, requested, scanFits, cssW: dispW, cssH: dispH, targetH });
+    const uiSig = `${rawFit}|${actual}|${requested}|${scanFits ? 1 : 0}`;
+    if (uiSig !== this._lastScaleUiSig) {
+      this._lastScaleUiSig = uiSig;
+      if (window.syncScaleAndScanlinesUi) window.syncScaleAndScanlinesUi({ fit: rawFit, actual, requested, scanFits, cssW: dispW, cssH: dispH, targetH });
+    }
 
     if (this.yBuf.width !== this.W || this.yBuf.height !== targetH) {
       this.yBuf.width = this.W;
@@ -883,9 +887,10 @@ class VDG {
       this._lastResSmall = small;
       window.showToast?.(small ? "Using SD canvas" : "Using HD canvas", 1800, { subtle: true });
     }
-    this.canvas.style.width = dispW + "px";
-    this.canvas.style.height = dispH + "px";
-    this.canvas.style.imageRendering = small ? "pixelated" : "";
+    const wStr = dispW + "px", hStr = dispH + "px", renStr = small ? "pixelated" : "";
+    if (this._lastCssW !== wStr) { this._lastCssW = wStr; this.canvas.style.width = wStr; }
+    if (this._lastCssH !== hStr) { this._lastCssH = hStr; this.canvas.style.height = hStr; }
+    if (this._lastImgRen !== renStr) { this._lastImgRen = renStr; this.canvas.style.imageRendering = renStr; }
     if (small) {
       const scanOk = !!(document.getElementById("chk-scanlines")?.checked && scanFits);
       const h = this.H * (scanOk ? 2 : 1);
@@ -2394,7 +2399,8 @@ class PC6001 {
         const pcHex = this.cpu.pc.toString(16).toUpperCase().padStart(4, "0");
         if (statEl) {
           const state = document.visibilityState === "hidden" ? "HIDDEN" : (this.paused ? "PAUSED" : `${fps} FPS`);
-          statEl.textContent = this.running ? `PC:${pcHex} ${state}` : "OFF";
+          const nextStat = this.running ? `PC:${pcHex} ${state}` : "OFF";
+          if (statEl.textContent !== nextStat) statEl.textContent = nextStat;
         }
         emuFrames = 0;
         lastStat = statNow;
@@ -2879,34 +2885,33 @@ const emu = new PC6001();
   window.formatTapeTime = formatTapeTime;
 
   window.updateTapePosUi = () => {
+    const setIf = (el, txt, tip) => {
+      if (el.textContent !== txt) el.textContent = txt;
+      if (el.title !== tip) el.title = tip;
+    };
     const rEl = document.getElementById("tape-read-info");
     if (rEl) {
       if (emu.tape.live) {
-        rEl.textContent = "Live input";
-        rEl.title = "Live cassette audio input active";
+        setIf(rEl, "Live input", "Live cassette audio input active");
       } else if (!emu.tape.hasReadTape) {
-        rEl.textContent = "--:-- / --%";
-        rEl.title = "No reading tape loaded";
+        setIf(rEl, "--:-- / --%", "No reading tape loaded");
       } else {
         const ri = emu.tape.getReadTimeInfo();
         const tStr = `${formatTapeTime(ri.curSec)} / ${ri.pct}%`;
-        rEl.textContent = ri.label ? `${tStr} · ${ri.label}` : tStr;
-        rEl.title = `${formatTapeTime(ri.curSec)} / ${formatTapeTime(ri.totalSec)} (${ri.pct}%)${ri.label ? " · " + ri.label : ""}`;
+        setIf(rEl, ri.label ? `${tStr} · ${ri.label}` : tStr, `${formatTapeTime(ri.curSec)} / ${formatTapeTime(ri.totalSec)} (${ri.pct}%)${ri.label ? " · " + ri.label : ""}`);
       }
     }
     const sEl = document.getElementById("tape-save-info");
     if (sEl) {
       if (emu.tape.saveMonActive) {
-        sEl.textContent = "Live output";
-        sEl.title = "Live save-tape audio output monitoring active";
+        setIf(sEl, "Live output", "Live save-tape audio output monitoring active");
       } else if (!emu.tape.hasSaveData()) {
-        sEl.textContent = "Save --:--";
-        sEl.title = "No save tape recorded";
+        setIf(sEl, "Save --:--", "No save tape recorded");
       } else {
         const si = emu.tape.getSaveTimeInfo();
         const tStr = `${formatTapeTime(si.curSec)} / ${formatTapeTime(si.totalSec)}`;
-        sEl.textContent = si.label ? `Save ${tStr} · ${si.label}` : `Save ${tStr}`;
-        sEl.title = sEl.textContent;
+        const txt = si.label ? `Save ${tStr} · ${si.label}` : `Save ${tStr}`;
+        setIf(sEl, txt, txt);
       }
     }
   };
@@ -3788,13 +3793,17 @@ const emu = new PC6001();
     const monBtn = document.getElementById("btn-tape-mon");
     const tMag = emu.tape.live ? Math.max(emu.tapePeak, emu.tape.liveLevel || 0) : emu.tapePeak;
     if (led && lbl) {
-      if (emu.tapeMonMode === "off") { led.style.background = "#131"; led.style.boxShadow = "none"; }
-      else if (emu.tapeMonMode === "quiet") { led.style.background = "#1a3"; led.style.boxShadow = "0 0 3px #1a3"; }
-      else { led.style.background = "#3f5"; led.style.boxShadow = "0 0 7px #3f5"; }
+      if (led.dataset.monMode !== emu.tapeMonMode) {
+        led.dataset.monMode = emu.tapeMonMode;
+        if (emu.tapeMonMode === "off") { led.style.background = "#131"; led.style.boxShadow = "none"; }
+        else if (emu.tapeMonMode === "quiet") { led.style.background = "#1a3"; led.style.boxShadow = "0 0 3px #1a3"; }
+        else { led.style.background = "#3f5"; led.style.boxShadow = "0 0 7px #3f5"; }
+      }
       const mLbl = emu.tapeMonMode === "quiet" ? "Quiet" : (emu.tapeMonMode === "loud" ? "Loud" : "Off");
       const tIcon = "🖭" + (mLbl === "Off" ? "🔇" : mLbl === "Quiet" ? "🔉" : "🔊");
       if (lbl.textContent !== tIcon) lbl.textContent = tIcon;
-      if (monBtn) monBtn.title = `Cassette Audio Monitor: ${mLbl} (Click to cycle Quiet → Loud → Off)`;
+      const monTip = `Cassette Audio Monitor: ${mLbl} (Click to cycle Quiet → Loud → Off)`;
+      if (monBtn && monBtn.title !== monTip) monBtn.title = monTip;
     }
     const tLv = vuLevel(tMag);
     const tvEl = document.getElementById("vu-tape");
@@ -6731,7 +6740,9 @@ const emu = new PC6001();
     });
   };
   new MutationObserver(sync).observe(kb, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
-  setInterval(sync, 150); sync();
+  const tl = $("touch-layer");
+  if (tl) new MutationObserver(sync).observe(tl, { attributes: true, attributeFilter: ["class"] });
+  sync();
 })();
 
 /* KANA / ALT CHAR picker: long-press or right-click. */
@@ -6837,12 +6848,13 @@ const emu = new PC6001();
   const SHORT = { SHIFT: "\u21E7", CTRL: "\u2303", GRAPH: "GRAPH", RETURN: "\u23CE" }, LONG = { "\u21E7": "SHIFT", "\u2303": "CTRL", "\u25A6": "GRAPH", "\u23CE": "RETURN" };
   const fit = window.fitOskLabels = () => kb.querySelectorAll("button").forEach((b) => {
     if (b.dataset.oskUtil) {
-      b.style.removeProperty("font-size");
       const u = parseFloat(b.style.height) + 3 || 34;
       const baseSz = Math.max(7.5, Math.round(u * 0.22));
-      b.style.setProperty("font-size", baseSz + "px", "important");
+      let targetSz = baseSz;
+      if (b.style.fontSize !== baseSz + "px") b.style.setProperty("font-size", baseSz + "px", "important");
       if (b.scrollWidth > b.clientWidth + 1 && baseSz > 7) {
-        b.style.setProperty("font-size", Math.max(7, Math.floor(baseSz * (b.clientWidth / Math.max(1, b.scrollWidth)))) + "px", "important");
+        targetSz = Math.max(7, Math.floor(baseSz * (b.clientWidth / Math.max(1, b.scrollWidth))));
+        if (b.style.fontSize !== targetSz + "px") b.style.setProperty("font-size", targetSz + "px", "important");
       }
       return;
     }
@@ -6852,8 +6864,8 @@ const emu = new PC6001();
     const name = LONG[m[1]] || m[1], set = (t) => { if (b.textContent !== t) b.textContent = t; };
     set(name + m[2]);
     if (name === "GRAPH") {
-      b.style.setProperty("font-size", "8px", "important");
-      b.style.setProperty("letter-spacing", "-0.4px", "important");
+      if (b.style.fontSize !== "8px") b.style.setProperty("font-size", "8px", "important");
+      if (b.style.letterSpacing !== "-0.4px") b.style.setProperty("letter-spacing", "-0.4px", "important");
     } else if (b.scrollWidth > b.clientWidth) {
       set(SHORT[name] + m[2]);
     }
@@ -6995,7 +7007,6 @@ const emu = new PC6001();
   st.textContent = "#mini-kb{width:max-content!important;max-width:calc(100cqw - 4px)!important;max-height:80vh!important}";
   document.head.appendChild(st);
   watch(); window.addEventListener("resize", arrange);
-  setInterval(() => { if (kb.classList.contains("open")) fit(); }, 200);
 })();
 
 /* FULLSCREEN: with no touch UI showing, a tap on the screen brings back the one used last (keyboard by default). */
@@ -7323,7 +7334,7 @@ const emu = new PC6001();
 /* Colorburst control: live only for NTSC display modes. */
 (function() {
   const sel = document.getElementById("sel-burst");
-  const sync = () => { sel.disabled = !/^(ntsc|comp|s-video)/.test(emu.vdg.dispMode) || !!emu.vdg.isPal; };
+  const sync = () => { const d = !/^(ntsc|comp|s-video)/.test(emu.vdg.dispMode) || !!emu.vdg.isPal; if (sel.disabled !== d) sel.disabled = d; };
   sel.onchange = () => { emu.vdg.burst = sel.value; for (let l = 0; l < emu.vdg.H; l++) emu.vdg.renderScanline(l); emu.vdg.present(); };
   sync(); setInterval(sync, 250);
   // Shared with the drag-and-drop and keyboard code in other blocks.
@@ -7628,24 +7639,28 @@ const emu = new PC6001();
     const tp = getTouchPortIdx();
     const touchPort = tp >= 0 ? tp : 0;
     const swTouch = btnSwap[touchPort];
-    if (tTopBtnSwapChk) tTopBtnSwapChk.checked = swTouch;
-    if (tTopBtnSwapLbl) tTopBtnSwapLbl.textContent = swapOrderLegend(touchPort);
+    if (tTopBtnSwapChk && tTopBtnSwapChk.checked !== swTouch) tTopBtnSwapChk.checked = swTouch;
+    const swOrdTouch = swapOrderLegend(touchPort);
+    if (tTopBtnSwapLbl && tTopBtnSwapLbl.textContent !== swOrdTouch) tTopBtnSwapLbl.textContent = swOrdTouch;
     const sLeg = sideLegend();
     if (topSwapBtn && topSwapBtn.textContent !== sLeg) topSwapBtn.textContent = sLeg;
     if (tTopSwapBtn && tTopSwapBtn.textContent !== sLeg) tTopSwapBtn.textContent = sLeg;
 
     const lTrg = document.getElementById("t-btn-left-trg");
     const rTrg = document.getElementById("t-btn-right-trg");
-    if (lTrg) lTrg.textContent = swTouch ? "TRG1" : "TRG2";
-    if (rTrg) rTrg.textContent = swTouch ? "TRG2" : "TRG1";
+    const lTxt = swTouch ? "TRG1" : "TRG2", rTxt = swTouch ? "TRG2" : "TRG1";
+    if (lTrg && lTrg.textContent !== lTxt) lTrg.textContent = lTxt;
+    if (rTrg && rTrg.textContent !== rTxt) rTrg.textContent = rTxt;
 
     for (const ui of portUis) {
-      ui.swapChk.checked = btnSwap[ui.port];
-      ui.swapTxt.textContent = swapOrderLegend(ui.port);
+      if (ui.swapChk.checked !== btnSwap[ui.port]) ui.swapChk.checked = btnSwap[ui.port];
+      const swOrd = swapOrderLegend(ui.port);
+      if (ui.swapTxt.textContent !== swOrd) ui.swapTxt.textContent = swOrd;
       const st = evalPortState(ui.port);
       const dCh = DIR_GLYPHS[st.dir] || DIR_GLYPHS[0];
       if (ui.dSpan.textContent !== dCh) ui.dSpan.textContent = dCh;
-      ui.dSpan.style.color = st.dir ? "#fb2" : "#888";
+      const dCol = st.dir ? "#fb2" : "#888";
+      if (ui.dSpan.style.color !== dCol) ui.dSpan.style.color = dCol;
 
       const firstActive = st.swapped ? st.trg1 : st.trg2;
       const secondActive = st.swapped ? st.trg2 : st.trg1;
@@ -7653,8 +7668,9 @@ const emu = new PC6001();
       const secondChar = st.swapped ? (secondActive ? "❷" : "②") : (secondActive ? "❶" : "①");
       if (ui.bASpan.textContent !== firstChar) ui.bASpan.textContent = firstChar;
       if (ui.bBSpan.textContent !== secondChar) ui.bBSpan.textContent = secondChar;
-      ui.bASpan.style.color = firstActive ? "#fb2" : "#888";
-      ui.bBSpan.style.color = secondActive ? "#fb2" : "#888";
+      const fCol = firstActive ? "#fb2" : "#888", sCol = secondActive ? "#fb2" : "#888";
+      if (ui.bASpan.style.color !== fCol) ui.bASpan.style.color = fCol;
+      if (ui.bBSpan.style.color !== sCol) ui.bBSpan.style.color = sCol;
     }
 
     if (window.renderTouchJoyVisual && touchLayer.classList.contains("active")) {
@@ -7812,9 +7828,10 @@ const emu = new PC6001();
   }, true);
   window.addEventListener("blur", () => physHeldByCode.clear());
 
+  let lastHeldSig = "";
   function syncOskLiveHighlights() {
     const kb = document.getElementById("mini-kb");
-    if (!kb || !kb.classList.contains("open")) return;
+    if (!kb || !kb.classList.contains("open")) { lastHeldSig = ""; return; }
     const now = performance.now();
     const h = emu.sub.held || 0;
     const heldSet = new Set(physHeldByCode.values());
@@ -7830,6 +7847,9 @@ const emu = new PC6001();
       if (t <= now) keyPulseUntil.delete(k);
       else heldSet.add(k);
     }
+    const sig = [...heldSet].sort().join("|");
+    if (sig === lastHeldSig) return;
+    lastHeldSig = sig;
     kb.querySelectorAll("button").forEach((b) => {
       const id = b.dataset.oskKey;
       if (id) b.classList.toggle("kb-live-active", heldSet.has(id));
@@ -8236,6 +8256,7 @@ window.makeFskDecoder = function(rate, baud, push) {
   window.addEventListener("resize", (e) => { if (e.isTrusted) reset(); });
   for (const t of ["focus", "blur", "orientationchange", "pageshow"]) window.addEventListener(t, reset);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) reset(); });
+  document.addEventListener("fullscreenchange", reset);
   const crt = document.getElementById("crt");
   if (crt) crt.addEventListener("focus", reset);
   const set = window.setPaused;
@@ -8264,8 +8285,8 @@ window.makeFskDecoder = function(rate, baud, push) {
   let requested = "auto";
   const syncScaleTip = () => {
     const tip = `Screen Scale\nURL parameter: scale=${requested}`;
-    sel.title = tip;
-    label.title = tip;
+    if (sel.title !== tip) sel.title = tip;
+    if (label.title !== tip) label.title = tip;
   };
   syncScaleTip();
 
@@ -8280,21 +8301,25 @@ window.makeFskDecoder = function(rate, baud, push) {
     for (const o of sel.options) {
       if (o.value === "auto") continue;
       const n = +o.value;
-      o.disabled = false;
-      o.style.color = n > fit ? "#777" : "";
+      if (o.disabled) o.disabled = false;
+      const col = n > fit ? "#777" : "";
+      if (o.style.color !== col) o.style.color = col;
     }
     if (sel.value !== req) sel.value = req;
-    crt.dataset.requestedScale = req;
-    crt.dataset.actualScale = String(actual);
+    if (crt.dataset.requestedScale !== req) crt.dataset.requestedScale = req;
+    const actStr = String(actual);
+    if (crt.dataset.actualScale !== actStr) crt.dataset.actualScale = actStr;
     const scan = document.getElementById("chk-scanlines");
     const scanLbl = document.getElementById("lbl-scanlines") || scan?.parentElement;
     if (scan) {
-      scan.disabled = false;
+      if (scan.disabled) scan.disabled = false;
       if (scanLbl) {
-        scanLbl.style.opacity = scanFits ? "1" : "0.5";
+        const op = scanFits ? "1" : "0.5";
+        if (scanLbl.style.opacity !== op) scanLbl.style.opacity = op;
         const baseUrlTip = "URL parameter: scanlines=1 or 0";
-        scanLbl.title = scanFits ? baseUrlTip : `Scanlines temporarily ignored: insufficient vertical space at this scale.\n${baseUrlTip}`;
-        scan.title = scanLbl.title;
+        const tip = scanFits ? baseUrlTip : `Scanlines temporarily ignored: insufficient vertical space at this scale.\n${baseUrlTip}`;
+        if (scanLbl.title !== tip) scanLbl.title = tip;
+        if (scan.title !== tip) scan.title = tip;
       }
     }
     syncScaleTip();
@@ -8302,18 +8327,24 @@ window.makeFskDecoder = function(rate, baud, push) {
 
   sel.addEventListener("change", () => {
     requested = window.resolveScaleParam(sel.value) || "auto";
-    sel.value = requested;
+    if (sel.value !== requested) sel.value = requested;
     syncScaleTip();
     emu.vdg.present();
   });
 
+  let lastVpW = -1, lastVpH = -1, lastBarH = -1;
   const recalc = () => emu.vdg.present();
+  const recalcIfLayoutChanged = () => {
+    const vw = vp.clientWidth, vh = vp.clientHeight, bh = bar.offsetHeight;
+    if (vw === lastVpW && vh === lastVpH && bh === lastBarH) return;
+    lastVpW = vw; lastVpH = vh; lastBarH = bh;
+    recalc();
+  };
   window.addEventListener("resize", recalc);
   window.addEventListener("orientationchange", recalc);
-  document.addEventListener("fullscreenchange", () => setTimeout(recalc, 30));
+  document.addEventListener("fullscreenchange", () => { recalc(); setTimeout(recalc, 30); });
   if (typeof ResizeObserver !== "undefined") {
-    new ResizeObserver(recalc).observe(bar);
-    new ResizeObserver(recalc).observe(vp);
+    new ResizeObserver(recalcIfLayoutChanged).observe(vp);
   }
   recalc();
 })();
