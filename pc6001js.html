@@ -148,6 +148,7 @@ SOFTWARE.
     <option value="compC">NTSC (Phase C)</option>
     <option value="compD">NTSC (Phase D)</option>
     <option value="rgb">RGB</option>
+    <option value="s-video">S-Video (Y/C)</option>
     <option value="monoW">Mono CRT (White)</option>
     <option value="monoG">Mono CRT (Green P31)</option>
     <option value="monoB">Mono Bluish White (P4)</option>
@@ -194,7 +195,7 @@ SOFTWARE.
   <button id="btn-touch">Touch UI</button>
   <button id="btn-touch-swap" title="Swap Touch Joystick sides (stick left vs right)">⊙⇆②①</button>
   <button id="btn-osk-top" title="Toggle On-Screen Keyboard">⌨</button>
-  <button id="btn-paste-top" title="Paste (shift: Import). Long-press/right-click for both actions" style="font-size:9px;line-height:1.0;white-space:pre-line;font-weight:700">PASTE
+  <button id="btn-paste-top" title="Paste (shift: Import). Long-press/right-click for both actions" style="font-size:8.5px;line-height:1.0;padding:2px 6px;white-space:pre-line;font-weight:700">PASTE
 IMPORT</button>
 
   <input type="file" id="in-import-top" accept=".txt,text/plain" style="display:none">
@@ -368,10 +369,32 @@ IMPORT</button>
 </div>
 
 <script>
-window.addEventListener("keydown", (e) => { if (window.modalKey && window.modalKey(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
-const PRISTINE_HTML = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
 "use strict";
 
+/* ============================================================================
+ * DEVELOPER GUIDELINES (MANDATORY INVARIANTS)
+ * 1. Strict Mode First: Every <script> in the app (including data-URI bootstrap
+ *    scripts) MUST begin with `"use strict";` at its very beginning; nothing
+ *    else may be inserted before `"use strict";`.
+ * 2. Single Script & Last DOM Node: There MUST be only a single <script> tag
+ *    in the document, and it MUST be the very last DOM node in the file
+ *    (no DOM nodes or script nodes after it).
+ * 3. PRISTINE_HTML & Runtime DOM Injection: `PRISTINE_HTML` is captured at
+ *    startup before runtime DOM mutations. Dynamically inject runtime UI
+ *    controls via IIFEs rather than breaking HTML5 outerHTML serialization.
+ * 4. Data URI / Save HTML Byte-Identity: Every release MUST verify that
+ *    opening the Bookmark data: URI (`#btn-bkmk`) produces a page whose
+ *    Save HTML button (`#btn-save-html`) saves an HTML file byte-identical to
+ *    the HTML page that created the data URI.
+ * 5. Self Size & CRC32 Integrity: Display the app's own exact UTF-8 byte
+ *    size and CRC32 computed directly from `PRISTINE_HTML`.
+ * 6. Preserve Emulator Core: Preserve all ROM mapping, Z80/VDG/PSG timing,
+ *    audio, cassette tape I/O, save states, debugger, and URL parameter flows.
+ * ============================================================================ */
+
+window.addEventListener("keydown", (e) => { if (window.modalKey && window.modalKey(e.key)) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+
+const PRISTINE_HTML = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
 
 /* 1. MEMORY & CARTRIDGE MAPPER (WITH 8255 PC2 CGROM BANKING) */
 // Some embedded previews block gamepads by permissions policy: treat that as "none connected".
@@ -530,6 +553,7 @@ class VDG {
     this.isPal = false;
     this.selectionOverlay = null;
     this.suppressSelectionOverlay = false;
+    this._lastResSmall = false;
     this.PAL = [
       0xFF10D810, 0xFF10E8E8, 0xFFE82828, 0xFF2020E8,
       0xFFE8E8E8, 0xFFE8D810, 0xFFE828D8, 0xFF1078F0,
@@ -595,6 +619,28 @@ class VDG {
     const m = (v) => (y + (v - y) * k) | 0;
     return (0xFF000000 | (m(b) << 16) | (m(g) << 8) | m(r)) >>> 0;
   }
+  applySvideoChromaFilter(dstStart) {
+    const tmp = new Float32Array(256 * 3);
+    for (let x = 0; x < 256; x++) {
+      const c = this.buf32[dstStart + x];
+      const r = c & 0xFF, g = (c >> 8) & 0xFF, b = (c >> 16) & 0xFF;
+      const y = 0.299 * r + 0.587 * g + 0.114 * b;
+      tmp[x * 3] = y;
+      tmp[x * 3 + 1] = b - y;
+      tmp[x * 3 + 2] = r - y;
+    }
+    for (let x = 0; x < 256; x++) {
+      const x0 = Math.max(0, x - 1) * 3, x1 = x * 3, x2 = Math.min(255, x + 1) * 3;
+      const y = tmp[x1];
+      const cb = 0.22 * tmp[x0 + 1] + 0.56 * tmp[x1 + 1] + 0.22 * tmp[x2 + 1];
+      const cr = 0.22 * tmp[x0 + 2] + 0.56 * tmp[x1 + 2] + 0.22 * tmp[x2 + 2];
+      const clamp = (v) => v < 0 ? 0 : v > 255 ? 255 : (v + 0.5) | 0;
+      const r = clamp(y + cr);
+      const g = clamp(y - 0.5093697 * cr - 0.1942078 * cb);
+      const b = clamp(y + cb);
+      this.buf32[dstStart + x] = 0xFF000000 | (b << 16) | (g << 8) | r;
+    }
+  }
   applyHorizontalFilter(dstStart, isPalMode) {
     const f = this.filterMode;
     if (f === "off") return;
@@ -649,8 +695,8 @@ class VDG {
   }
   renderScanline(line) {
     this.drawScanline(line);
-    // Composite NTSC: Colorburst scales all colour on the line, border included.
-    if (line < this.H && this.dispMode.startsWith("comp") && !this.isPal && this.burst !== "heavy") {
+    // Composite NTSC & S-Video: Colorburst scales all colour on the line, border included.
+    if (line < this.H && (this.dispMode.startsWith("comp") || this.dispMode === "s-video") && !this.isPal && this.burst !== "heavy") {
       for (let i = line * this.W, end = i + this.W; i < end; i++) this.buf32[i] = this.burstColor(this.buf32[i]);
     }
   }
@@ -676,7 +722,8 @@ class VDG {
     const dstStart = rowOff + 32;
     const isComp = this.dispMode.startsWith("comp");
     const isMono = this.dispMode.startsWith("mono");
-    const isRgbPure = (this.dispMode === "rgb");
+    const isSvideo = (this.dispMode === "s-video");
+    const isRgbPure = (this.dispMode === "rgb" || isSvideo);
 
     if (!ag) {
       const py = y % 12;
@@ -774,7 +821,10 @@ class VDG {
     }
 
     if (isComp) this.applyCompositeNtsc(dstStart);
-    else if (this.filterMode !== "off") this.applyHorizontalFilter(dstStart, this.isPal);
+    else {
+      if (isSvideo) this.applySvideoChromaFilter(dstStart);
+      if (this.filterMode !== "off") this.applyHorizontalFilter(dstStart, this.isPal);
+    }
     if (!this.suppressSelectionOverlay && this.selectionOverlay) {
       this.selectionOverlay(line, chRow, ag);
     }
@@ -795,13 +845,28 @@ class VDG {
     const availW = Math.max(160, m.availW);
     const availH = Math.max(100, m.availH);
     const dpr = Math.max(1, window.devicePixelRatio || 1);
-    const cssH = Math.min(availH, Math.floor(availW * (3 / 4)));
-    const cssW = Math.round(cssH * (4 / 3));
+    const baseH = this.H, baseW = Math.round(this.H * (4 / 3));
+    const rawFit = Math.floor(Math.min(availW / baseW, availH / baseH));
+    const requested = window.getRequestedScreenScale ? window.getRequestedScreenScale() : "auto";
+    let actual = 1, cssH, cssW;
+    if (rawFit >= 1) {
+      const want = requested === "auto" ? rawFit : (+requested || rawFit);
+      actual = Math.max(1, Math.min(want, rawFit));
+      cssH = baseH * actual;
+      cssW = baseW * actual;
+    } else {
+      actual = 0;
+      cssH = Math.max(100, Math.min(availH, Math.floor(availW * (3 / 4))));
+      cssW = Math.round(cssH * (4 / 3));
+    }
 
     // Integer vertical scale in DEVICE pixels: each source row covers the same number of physical rows
     const scaleY = Math.max(1, Math.floor((cssH * dpr) / this.H));
     const targetH = this.H * scaleY;
     const targetW = Math.round(targetH * (4 / 3));
+    const scanFits = targetH >= this.H * 2;
+    window._scanlinesFit = scanFits;
+    if (window.syncScaleAndScanlinesUi) window.syncScaleAndScanlinesUi({ fit: rawFit, actual, requested, scanFits, cssW, cssH, targetH });
 
     if (this.yBuf.width !== this.W || this.yBuf.height !== targetH) {
       this.yBuf.width = this.W;
@@ -810,20 +875,25 @@ class VDG {
     this.yCtx.imageSmoothingEnabled = false;
     this.yCtx.drawImage(this.off, 0, 0, this.W, targetH);
 
-    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
-      this.canvas.width = targetW;
-      this.canvas.height = targetH;
+    const small = !!(window.lowResCanvas && scaleY > 2);
+    if (small !== this._lastResSmall) {
+      this._lastResSmall = small;
+      window.showToast?.(small ? "Using SD canvas" : "Using HD canvas", 1800, { subtle: true });
     }
-    this.canvas.style.width = targetW / dpr + "px";
-    this.canvas.style.height = targetH / dpr + "px";
-    const small = window.lowResCanvas && scaleY > 2;
-    this.canvas.style.imageRendering = small ? "pixelated" : "";
+    this.canvas.style.width = cssW + "px";
+    this.canvas.style.height = cssH + "px";
+    this.canvas.style.imageRendering = (small || actual >= 2) ? "pixelated" : "";
     if (small) {
-      const h = this.H * (document.getElementById("chk-scanlines")?.checked ? 2 : 1);
+      const scanOk = !!(document.getElementById("chk-scanlines")?.checked && scanFits);
+      const h = this.H * (scanOk ? 2 : 1);
       if (this.canvas.width !== this.W || this.canvas.height !== h) { this.canvas.width = this.W; this.canvas.height = h; }
       this.ctx.imageSmoothingEnabled = false;
       this.ctx.drawImage(this.off, 0, 0, this.W, h);
       return;
+    }
+    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
+      this.canvas.width = targetW;
+      this.canvas.height = targetH;
     }
     this.ctx.imageSmoothingEnabled = true;
     this.ctx.drawImage(this.yBuf, 0, 0, targetW, targetH);
@@ -2761,10 +2831,19 @@ const emu = new PC6001();
 (function() {
   let hasBasic = false, hasCG = false;
   let toastTimer = null;
-  window.showToast = (msg, ms = 2600) => {
+  window.showToast = (msg, ms = 2600, opts = {}) => {
     const el = document.getElementById("crt-toast");
     if (!el) return;
     el.textContent = msg;
+    if (opts && opts.subtle) {
+      el.style.opacity = "0.62";
+      el.style.background = "rgba(18,22,28,0.68)";
+      el.style.borderColor = "rgba(110,255,136,0.45)";
+    } else {
+      el.style.opacity = "";
+      el.style.background = "";
+      el.style.borderColor = "";
+    }
     el.style.display = "block";
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { el.style.display = "none"; }, ms);
@@ -3449,6 +3528,37 @@ const emu = new PC6001();
     window.showToast("Save tape discarded.");
   };
 
+  const DISP_URL_BY_VAL = {
+    ntscA: "rgb+compositeA", ntscB: "rgb+compositeB", ntscC: "rgb+compositeC", ntscD: "rgb+compositeD",
+    compA: "compositeA", compB: "compositeB", compC: "compositeC", compD: "compositeD",
+    rgb: "rgb", "s-video": "s-video", monoW: "mono", monoG: "monoP31", monoB: "monoP4"
+  };
+  const DISP_VAL_BY_PARAM = {
+    "rgb+composite": "ntscA", "rgb+compositea": "ntscA", "ntsca": "ntscA",
+    "rgb+compositeb": "ntscB", "ntscb": "ntscB",
+    "rgb+compositec": "ntscC", "ntscc": "ntscC",
+    "rgb+composited": "ntscD", "ntscd": "ntscD",
+    "composite": "compA", "compositea": "compA", "compa": "compA",
+    "compositeb": "compB", "compb": "compB",
+    "compositec": "compC", "compc": "compC",
+    "composited": "compD", "compd": "compD",
+    "rgb": "rgb", "s-video": "s-video", "svideo": "s-video", "y/c": "s-video", "yc": "s-video",
+    "mono": "monoW", "monow": "monoW",
+    "monop31": "monoG", "monog": "monoG",
+    "monop4": "monoB", "monob": "monoB"
+  };
+  window.resolveDisplayParam = (raw) => {
+    const k = String(raw || "").trim().replace(/\s+/g, "+").toLowerCase();
+    return DISP_VAL_BY_PARAM[k] || null;
+  };
+  window.syncDispTooltip = () => {
+    const selDisp = document.getElementById("sel-disp");
+    if (!selDisp) return;
+    const p = DISP_URL_BY_VAL[selDisp.value] || selDisp.value;
+    selDisp.title = `Monitor Type\nURL parameter: display=${p}`;
+  };
+  window.syncDispTooltip();
+
   window.syncModelRegion = (modelVal) => {
     const isPal = (modelVal === "pal");
     emu.vdg.isPal = isPal;
@@ -3459,6 +3569,7 @@ const emu = new PC6001();
         if (isPal) opt.textContent = opt.textContent.split("NTSC").join("PAL");
         else opt.textContent = opt.textContent.split("PAL").join("NTSC");
       }
+      window.syncDispTooltip();
     }
     if (emu.running) {
       for (let l = 0; l < emu.vdg.H; l++) emu.vdg.renderScanline(l);
@@ -3612,6 +3723,7 @@ const emu = new PC6001();
   };
   document.getElementById("sel-disp").onchange = (e) => {
     emu.vdg.dispMode = e.target.value;
+    if (window.syncDispTooltip) window.syncDispTooltip();
     for (let l = 0; l < emu.vdg.H; l++) emu.vdg.renderScanline(l);
     emu.vdg.present();
   };
@@ -3782,7 +3894,7 @@ const emu = new PC6001();
       let bin = "";
       for (let i = 0; i < gz.length; i++) bin += String.fromCharCode(gz[i]);
       const b64 = btoa(bin);
-      uri = "data:text/html;charset=utf-8," + encodeURIComponent(`<script>(async()=>{const b=Uint8Array.from(atob("${b64}"),c=>c.charCodeAt(0)),s=new Response(b).body.pipeThrough(new DecompressionStream("gzip")),h=await new Response(s).text();document.open();document.write(h);document.close()})()<\/script>`);
+      uri = "data:text/html;charset=utf-8," + encodeURIComponent(`<script>"use strict"; (async()=>{const b=Uint8Array.from(atob("${b64}"),c=>c.charCodeAt(0)),s=new Response(b).body.pipeThrough(new DecompressionStream("gzip")),h=await new Response(s).text();document.open();document.write(h);document.close()})()<\/script>`);
     } catch (e) {
       window.showToast("Bookmark URI generation failed: " + e.message);
       return;
@@ -3939,6 +4051,7 @@ const emu = new PC6001();
     document.getElementById("f-kbd").value = restoredModel;
     document.getElementById("sel-kbd").value = restoredModel;
     document.getElementById("sel-disp").value = emu.vdg.dispMode;
+    if (window.syncDispTooltip) window.syncDispTooltip();
     document.getElementById("sel-filter").value = emu.vdg.filterMode;
     if (window.syncModelRegion) window.syncModelRegion(restoredModel);
     document.getElementById("chk-fast").checked = emu.fastTape;
@@ -4256,6 +4369,38 @@ const emu = new PC6001();
   document.getElementById("btn-dbg").onclick = () => { panel.classList.toggle("open"); emu.vdg.present(); window.refreshDebugger(); };
   setInterval(() => { if (!emu.paused && panel.classList.contains("open")) window.refreshDebugger(); }, 250);
 
+  (function initSelfBuildInfo() {
+    const rawBytes = new TextEncoder().encode(PRISTINE_HTML);
+    const crcHex = calcCrc32Hex(rawBytes);
+    const infoStr = `${rawBytes.length.toLocaleString()} bytes | CRC32: ${crcHex}`;
+    window.APP_SELF_INFO = { bytes: rawBytes.length, crc32: crcHex, text: infoStr };
+    const card = document.querySelector("#boot-overlay .card");
+    if (card) {
+      let badge = document.getElementById("app-self-info");
+      if (!badge) {
+        badge = document.createElement("div");
+        badge.id = "app-self-info";
+        badge.style.cssText = "text-align:center;font:11px monospace;color:#8ab;padding-top:2px";
+        const refs = card.querySelector(".ref-links");
+        if (refs) refs.before(badge);
+        else card.appendChild(badge);
+      }
+      badge.textContent = `Pristine HTML: ${infoStr}`;
+    }
+    const lic = document.getElementById("license-modal");
+    if (lic && !document.getElementById("lic-self-info")) {
+      const d = document.createElement("div");
+      d.id = "lic-self-info";
+      d.style.cssText = "font:11px monospace;color:#8ab;margin:4px 0 8px";
+      d.textContent = `Pristine HTML: ${infoStr}`;
+      const btn = lic.querySelector("button");
+      if (btn) btn.before(d); else lic.appendChild(d);
+    }
+    for (const bid of ["btn-save-html", "btn-bkmk"]) {
+      const b = document.getElementById(bid);
+      if (b && !b.title.includes(crcHex)) b.title = `${b.title}\nPristine HTML: ${infoStr}`;
+    }
+  })();
   window.updateLeds();
   window.syncTapeUi();
   // Shared with the drag-and-drop and keyboard code in other blocks.
@@ -4561,15 +4706,39 @@ const emu = new PC6001();
     }
   };
 
-  window.oskMods = { shift: 0, ctrl: 0, graph: 0 };
+  window.oskMods = { shift: 0, ctrl: 0, graph: 0, fn: 0 };
   const physMods = { shift: false, ctrl: false, graph: false };
-  const touchHoldMods = { shift: new Set(), ctrl: new Set(), graph: new Set() };
+  const touchHoldMods = { shift: new Set(), ctrl: new Set(), graph: new Set(), fn: new Set() };
   const activeModPointers = new Map();
   let physHeldMask = 0;
   let oskHeldMask = 0;
   const heldFloorTimers = new Map();
-  let oskMode = "float"; // "float" | "large" | "docked" | "extra" | "extra-docked"
+  const modeLabels = {
+    float: "Full❖", "float-docked": "Full⤓",
+    "float-large": "Full🗚❖", "float-large-docked": "Full🗚⤓",
+    mini: "Compact❖", "mini-docked": "Compact⤓",
+    "mini-large": "Compact🗚❖", "mini-large-docked": "Compact🗚⤓",
+    game: "Game❖", "game-docked": "Game⤓",
+    "game-large": "Game🗚❖", "game-large-docked": "Game🗚⤓",
+    extra: "Extra+OS❖", "extra-docked": "Extra+OS⤓",
+    "extra-large": "Extra+OS🗚❖", "extra-large-docked": "Extra+OS🗚⤓"
+  };
+  const LEGACY_MODES = {
+    large: "float-large", docked: "float-docked",
+    compact: "mini", "compact-docked": "mini-docked",
+    "compact-large": "mini-large", "compact-large-docked": "mini-large-docked"
+  };
+  const normalizeOskMode = (m) => {
+    if (modeLabels[m]) return m;
+    if (LEGACY_MODES[m]) return LEGACY_MODES[m];
+    const byLbl = Object.entries(modeLabels).find(([, lbl]) => lbl === m);
+    return byLbl ? byLbl[0] : "float";
+  };
+  let oskMode = "float";
   window.isOskDocked = () => /-docked$/.test(oskMode);
+  window.getOskMode = () => oskMode;
+  window.getOskModeLabel = (m = oskMode) => modeLabels[normalizeOskMode(m)] || "Full❖";
+  window.isOskOpen = () => oskOpen;
   let oskOpen = false;
   let topAnchored = false;
   let kbMoveMode = false;
@@ -4579,6 +4748,7 @@ const emu = new PC6001();
   const effShift = () => !!(window.oskMods.shift || physMods.shift || touchHoldMods.shift.size > 0);
   const effCtrl = () => !!(window.oskMods.ctrl || physMods.ctrl || touchHoldMods.ctrl.size > 0);
   const effGraph = () => !!(window.oskMods.graph || physMods.graph || touchHoldMods.graph.size > 0);
+  const effFn = () => !!(window.oskMods.fn || touchHoldMods.fn.size > 0);
 
   function syncSubHeld() {
     emu.sub.held = physHeldMask | oskHeldMask | (effShift() ? 0x01 : 0);
@@ -4702,7 +4872,7 @@ const emu = new PC6001();
       if (!b) return;
       b.style.background = active ? "#2a7a42" : "";
       b.style.borderColor = active ? "#6f8" : "";
-      b.textContent = active ? (b.id === "btn-paste-osk" ? "Stop" : "Stop Paste") : (window.oskMods && window.oskMods.shift ? "IMPORT" : "PASTE\nIMPORT");
+      b.textContent = active ? (b.id === "btn-paste-osk" ? "Stop" : "Stop Paste") : (effShift() ? "IMPORT" : "PASTE\nIMPORT");
       b.style.whiteSpace = "pre-line";
     });
   };
@@ -4860,11 +5030,11 @@ const emu = new PC6001();
       const close = e => { if (!pop.contains(e.target)) { pop.remove(); window.removeEventListener("pointerdown", close, true); } };
       setTimeout(() => window.addEventListener("pointerdown", close, true), 0);
     };
-    let topPasteHold = null, topPasteHeld = false;
-    pTop.onclick = e => { e.stopPropagation(); if (topPasteHeld) { topPasteHeld=false; return; } if (effShift()) doTopImport(); else doTopPaste(); };
-    pTop.onpointerdown = e => { if (e.button !== 0) return; topPasteHeld=false; topPasteHold=setTimeout(() => { topPasteHeld=true; openTopPastePicker(); }, 450); };
+    let topPasteHold = null, topPasteHeld = false, topPasteCtx = false;
+    pTop.onclick = e => { e.stopPropagation(); if (topPasteHeld || topPasteCtx) { topPasteHeld = false; topPasteCtx = false; return; } if (effShift()) doTopImport(); else doTopPaste(); };
+    pTop.onpointerdown = e => { topPasteCtx = false; if (e.button !== 0) return; topPasteHeld = false; clearTimeout(topPasteHold); topPasteHold = setTimeout(() => { topPasteHeld = true; openTopPastePicker(); }, 450); };
     pTop.onpointerup = pTop.onpointercancel = () => clearTimeout(topPasteHold);
-    pTop.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); clearTimeout(topPasteHold); topPasteHeld=true; openTopPastePicker(); };
+    pTop.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); clearTimeout(topPasteHold); topPasteCtx = true; setTimeout(() => { topPasteCtx = false; }, 80); openTopPastePicker(); };
   }
 
   const JP_GRAPH_MAP = {
@@ -4899,7 +5069,7 @@ const emu = new PC6001();
 
   function consumeOneShotMods() {
     let changed = false;
-    for (const k of ["shift", "ctrl", "graph"]) {
+    for (const k of ["shift", "ctrl", "graph", "fn"]) {
       if (window.oskMods && window.oskMods[k] === 1) { window.oskMods[k] = 0; changed = true; }
     }
     syncSubHeld();
@@ -5085,10 +5255,10 @@ const emu = new PC6001();
       return;
     }
 
-    if (e.key === "F6") { e.preventDefault(); const m = e.shiftKey ? "ntscC" : "ntscA"; emu.vdg.dispMode = m; document.getElementById("sel-disp").value = m; return; }
-    if (e.key === "F7") { e.preventDefault(); const m = e.shiftKey ? "ntscD" : "ntscB"; emu.vdg.dispMode = m; document.getElementById("sel-disp").value = m; return; }
-    if (e.key === "F8") { e.preventDefault(); emu.vdg.dispMode = "monoW"; document.getElementById("sel-disp").value = "monoW"; return; }
-    if (e.key === "F9") { e.preventDefault(); emu.vdg.dispMode = "monoG"; document.getElementById("sel-disp").value = "monoG"; return; }
+    if (e.key === "F6") { e.preventDefault(); const m = e.shiftKey ? "ntscC" : "ntscA"; emu.vdg.dispMode = m; document.getElementById("sel-disp").value = m; window.syncDispTooltip?.(); return; }
+    if (e.key === "F7") { e.preventDefault(); const m = e.shiftKey ? "ntscD" : "ntscB"; emu.vdg.dispMode = m; document.getElementById("sel-disp").value = m; window.syncDispTooltip?.(); return; }
+    if (e.key === "F8") { e.preventDefault(); emu.vdg.dispMode = "monoW"; document.getElementById("sel-disp").value = "monoW"; window.syncDispTooltip?.(); return; }
+    if (e.key === "F9") { e.preventDefault(); emu.vdg.dispMode = "monoG"; document.getElementById("sel-disp").value = "monoG"; window.syncDispTooltip?.(); return; }
     if (e.key === "F10") {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -5227,11 +5397,12 @@ const emu = new PC6001();
   window.addEventListener("pointercancel", (e) => releaseModPointer(e, true), true);
   window.addEventListener("lostpointercapture", (e) => releaseModPointer(e, false), true);
   const clearAllTouchMods = () => {
-    if (activeModPointers.size === 0 && touchHoldMods.shift.size === 0 && touchHoldMods.ctrl.size === 0 && touchHoldMods.graph.size === 0) return;
+    if (activeModPointers.size === 0 && touchHoldMods.shift.size === 0 && touchHoldMods.ctrl.size === 0 && touchHoldMods.graph.size === 0 && touchHoldMods.fn.size === 0) return;
     activeModPointers.clear();
     touchHoldMods.shift.clear();
     touchHoldMods.ctrl.clear();
     touchHoldMods.graph.clear();
+    touchHoldMods.fn.clear();
     syncSubHeld();
     updateOskLegendsInPlace();
     if (window.updateLeds) window.updateLeds();
@@ -5243,8 +5414,8 @@ const emu = new PC6001();
     if (window.stopAllTouchKeyRepeats) window.stopAllTouchKeyRepeats();
     physMods.shift = false; physMods.ctrl = false; physMods.graph = false;
     activeModPointers.clear();
-    touchHoldMods.shift.clear(); touchHoldMods.ctrl.clear(); touchHoldMods.graph.clear();
-    if (window.oskMods) { window.oskMods.shift = 0; window.oskMods.ctrl = 0; window.oskMods.graph = 0; window.oskMods.kana = false; }
+    touchHoldMods.shift.clear(); touchHoldMods.ctrl.clear(); touchHoldMods.graph.clear(); touchHoldMods.fn.clear();
+    if (window.oskMods) { window.oskMods.shift = 0; window.oskMods.ctrl = 0; window.oskMods.graph = 0; window.oskMods.fn = 0; window.oskMods.kana = false; }
     physHeldMask = 0; oskHeldMask = 0;
     syncSubHeld();
     updateOskLegendsInPlace();
@@ -5327,6 +5498,7 @@ const emu = new PC6001();
     "INS": "Physical/OS key: Insert",
     "DEL": "Physical/OS key: Backspace or Delete",
     "PAGE": "Physical/OS key: PageUp or PageDown",
+    "Fn": "Fn layer (hold to chord, 1 tap: one-shot, 2 taps: lock, 3 taps: off)",
     "GRAPH": "Physical/OS key: Alt (hold to chord, 1 tap: one-shot, 2 taps: lock, 3 taps: off)",
     "CTRL": "Physical/OS key: Ctrl (hold to chord, 1 tap: one-shot, 2 taps: lock, 3 taps: off)",
     "SHIFT": "Physical/OS key: Shift (hold to chord, 1 tap: one-shot, 2 taps: lock, 3 taps: off)",
@@ -5485,7 +5657,7 @@ const emu = new PC6001();
       else btn.textContent = "PAGE";
     } else if (modName) {
       const isHeld = !!(physMods[modName] || touchHoldMods[modName].size > 0);
-      const baseLbl = (modName === "graph") ? "GRAPH" : ((modName === "shift") ? "SHIFT" : ((modName === "ctrl") ? "CTRL" : info.label));
+      const baseLbl = (modName === "graph") ? "GRAPH" : (modName === "shift") ? "SHIFT" : (modName === "ctrl") ? "CTRL" : (modName === "fn") ? "Fn" : info.label;
       btn.textContent = isHeld ? `${baseLbl}●` : (modState === 1 ? `${baseLbl}¹` : (modState === 2 ? `${baseLbl}🔒` : baseLbl));
     } else if (info.label && ((info.byte !== undefined && info.label.codePointAt(0) >= 0xE000 && info.label.codePointAt(0) <= 0xE4FF) || (Array.from(info.label).length === 1 && info.label.codePointAt(0) > 0x7F && window.isTofu(info.label)))) {
       let cv = btn.querySelector("canvas");
@@ -5505,7 +5677,7 @@ const emu = new PC6001();
   }
 
   function updateOskLegendsInPlace() {
-    if (gridRefresh) gridRefresh();
+    if (compactRefresh) compactRefresh();
     else if (/^extra/.test(oskMode) && effShift() !== extraShift) {
       extraShift = effShift();
       const old = [...kb.querySelectorAll("[data-extra-reg]")], row = old[0]?.parentElement;
@@ -5522,7 +5694,9 @@ const emu = new PC6001();
     if (pasteKey) { pasteKey.textContent = pasteLabel; pasteKey.style.whiteSpace = "pre-line"; }
     const topPasteKey = document.getElementById("btn-paste-top");
     if (topPasteKey) { topPasteKey.textContent = pasteLabel; topPasteKey.style.whiteSpace = "pre-line"; }
-    for (const ref of oskBtnRefs) applyButtonAppearance(ref); if (window.fitOskLabels) window.fitOskLabels(); }
+    for (const ref of oskBtnRefs) applyButtonAppearance(ref);
+    if (window.fitOskLabels) window.fitOskLabels();
+  }
 
   const JP_ROWS = [
     [["F1",0xF0,"fn"],["F2",0xF1,"fn"],["F3",0xF2,"fn"],["F4",0xF3,"fn"],["F5",0xF4,"fn"],["HOME/CLR",0x0C,"dark"],["STOP",0x03,"dark"],["INS",0x12,"dark"],["DEL",0x08,"dark"],["PAGE",0x0B,"dark"]],
@@ -5554,83 +5728,171 @@ const emu = new PC6001();
     ];
   }
 
-  let fnState = 0, fnTapAt = 0, gameLeft = false, gridRefresh = null, extraShift = false;
-  // Cells are [k1, k2, style, columns]; null is a gap, a string names a control.
-  function gridRows() {
-    const jp = emu.sub.layout !== "us", shift = effShift();
-    const c = (k1, k2 = "", st = "alpha", w = 1) => [k1, k2, st, w], d = (k1, code, w = 1) => [k1, code, "dark", w];
+  let gameLeft = false, compactRefresh = null, extraShift = false;
+  window.getGameLeft = () => gameLeft;
+  function buildCompactPlate(padPx, fszPx, modeBtn, hideBtn, pBtn) {
+    const jp = emu.sub.layout !== "us";
+    const plate = document.createElement("div");
+    plate.className = "plate";
+    plate.dataset.layout = "compact";
+    plate.style.cssText = "position:relative;flex:none";
+
+    const fnBtn = makeButton("Fn", "mod", "dark", padPx, fszPx, "1");
+    fnBtn.id = "btn-osk-fn";
+    fnBtn.dataset.oskUtil = "1";
+    fnBtn.dataset.x = "0"; fnBtn.dataset.y = "4"; fnBtn.dataset.w = "1";
+    fnBtn.dataset.full = "0,1";
+
+    const graphBtn = makeButton("GRAPH", "mod", "dark", padPx, fszPx, "1");
+    graphBtn.dataset.x = "1"; graphBtn.dataset.y = "4"; graphBtn.dataset.w = "1"; graphBtn.dataset.full = "1,1";
+
+    pBtn.dataset.x = "2"; pBtn.dataset.y = "4"; pBtn.dataset.w = "1"; pBtn.dataset.full = "2,1";
+
+    const spaceBtn = makeButton("SPACE", 0x20, "alpha", padPx, fszPx, "1");
+    spaceBtn.dataset.x = "3"; spaceBtn.dataset.y = "4"; spaceBtn.dataset.w = "4"; spaceBtn.dataset.full = "3,4";
+
+    const caretBtn = makeButton("^", "_", "alpha", padPx, fszPx, "1");
+    caretBtn.dataset.x = "7"; caretBtn.dataset.y = "4"; caretBtn.dataset.w = "1"; caretBtn.dataset.full = "7,1";
+
+    const lbBtn = makeButton("[", "[", "alpha", padPx, fszPx, "1");
+    lbBtn.dataset.x = "8"; lbBtn.dataset.y = "4"; lbBtn.dataset.w = "1"; lbBtn.dataset.full = "8,1";
+
+    const rbBtn = makeButton("]", "]", "alpha", padPx, fszPx, "1");
+    rbBtn.dataset.x = "9"; rbBtn.dataset.y = "4"; rbBtn.dataset.w = "1"; rbBtn.dataset.full = "9,1";
+
+    const lBtn = makeButton("←", 0x1D, "dark", padPx, fszPx, "1");
+    lBtn.dataset.x = "10"; lBtn.dataset.y = "4"; lBtn.dataset.w = "1"; lBtn.dataset.full = "10,1";
+    const dBtn = makeButton("↓", 0x1F, "dark", padPx, fszPx, "1");
+    dBtn.dataset.x = "11"; dBtn.dataset.y = "4"; dBtn.dataset.w = "1"; dBtn.dataset.full = "11,1";
+    const rBtn = makeButton("→", 0x1C, "dark", padPx, fszPx, "1");
+    rBtn.dataset.x = "12"; rBtn.dataset.y = "4"; rBtn.dataset.w = "1"; rBtn.dataset.full = "12,1";
+
+    const row4 = [fnBtn, graphBtn, pBtn, spaceBtn, caretBtn, lbBtn, rbBtn, lBtn, dBtn, rBtn];
+    row4.forEach((b) => plate.appendChild(b));
+    kb.appendChild(plate);
+
+    const c = (k1, k2 = "", st = "alpha") => [k1, k2, st];
+    const d = (k1, code) => [k1, code, "dark"];
     const letters = (t) => [...t].map((ch) => c(ch.toUpperCase(), ch));
-    const arrow = { u: d("↑", 0x1E), d: d("↓", 0x1F), l: d("←", 0x1D), r: d("→", 0x1C) };
-    const sh = c("SHIFT", "mod", "dark"), ret = d("RETURN", 0x0D), sp = (w) => c("SPACE", 0x20, "alpha", w);
-    if (oskMode.startsWith("game")) {
-      const n = [..."1234567890"].map((k, i) => c(k, "!\"#$%&'()"[i] || ""));
-      const pad = [[null, arrow.u, null], [arrow.l, null, arrow.r], [null, arrow.d, null]];
-      const act = [[c("Y", "y"), c("N", "n"), "swap"], [c("SHIFT", "mod", "dark", 2), d("RETURN", 0x0D)], [sp(3)]];
-      return [n, ...[0, 1, 2].map((i) => gameLeft ? [...act[i], null, null, null, null, ...pad[i]] : [...pad[i], null, null, null, null, ...act[i]])];
-    }
-    const mods = [c("SHIFT", "mod", "dark"), "fn", c("GRAPH", "mod", "dark"), c(jp ? "かな" : "ALT CHAR", "kana", "orange")];
-    const first = effGraph() && jp ? d("HOME/CLR", 0x0C) : d("ESC", 0x1B);
-    const bottom = (a, b) => [mods[1], mods[2], mods[3], a, b, sp(5), arrow.l, arrow.d, arrow.r];
-    if (!fnState) return [
-      [first, ..."1234567890".split("").map((k, i) => c(k, "!\"#$%&'()"[i] || "")), c("-", "="), d("DEL", 0x08)],
-      [d("TAB", 0x09), ...letters("qwertyuiop"), c("@"), ret],
-      [c("CTRL", "mod", "dark"), ...letters("asdfghjkl"), c(";", "+"), c(":", "*"), d("INS", 0x12)],
-      [sh, ...letters("zxcvbnm"), c(",", "<"), c(".", ">"), c("/", "?"), arrow.u, shift ? c("", "_") : c("^")],
-      bottom(c("["), c("]"))
-    ];
-    const f = [1, 2, 3, 4, 5].map((i) => ["F" + i, 0xEF + i, "fn", 1]), f2 = [6, 7, 8, 9, 10].map((i) => ["F" + i, 0xEF + i, "fn", 1]);
     const lit = (ch) => c(ch, ch.charCodeAt(0));
-    return [
-      [d("STOP", 0x03), ...f, ...f2, d("HOME/CLR", 0x0C), d("DEL", 0x08)],
-      [d("TAB", 0x09), ...[..."!\"#$%&'()="].map(lit), d("PAGE", 0x0B), ret],
-      [c("CTRL", "mod", "dark"), ...[...(jp ? "¥" : "\\")].map((x) => c(x)), ...[..."|~`{}+*<>?"].map(lit), d("INS", 0x12)],
-      [sh, d("ESC", 0x1B), ...[...'_-^@:;,./'].map(lit), arrow.u, lit("_")],
-      bottom(lit("["), lit("]"))
-    ];
+    let dynamicEls = [], lastSig = "";
+
+    compactRefresh = () => {
+      const fnOn = effFn();
+      const grJp = effGraph() && jp;
+      const sig = `${fnOn ? 1 : 0}|${grJp ? 1 : 0}|${jp ? 1 : 0}`;
+      if (sig === lastSig) return;
+      lastSig = sig;
+      dynamicEls.forEach((el) => el.remove());
+      dynamicEls = [];
+
+      const topRight = fnOn ? modeBtn : hideBtn;
+      const first = grJp ? d("HOME/CLR", 0x0C) : d("ESC", 0x1B);
+      const r0Items = fnOn
+        ? [d("STOP", 0x03), ...[1, 2, 3, 4, 5].map((i) => ["F" + i, 0xEF + i, "fn"]), ...[6, 7, 8, 9, 10].map((i) => ["F" + i, 0xEF + i, "fn"]), d("HOME/CLR", 0x0C)]
+        : [first, ..."1234567890".split("").map((k, i) => c(k, "!\"#$%&'()"[i] || "")), c("-", "=")];
+      const r1Items = fnOn
+        ? [d("TAB", 0x09), ...[..."!\"#$%&'()="].map(lit), d("PAGE", 0x0B), d("INS", 0x12)]
+        : [d("TAB", 0x09), ...letters("qwertyuiop"), c("@", "@"), d("DEL", 0x08)];
+      const r2Items = fnOn
+        ? [c("CTRL", "mod", "dark"), c(jp ? "¥" : "\\", jp ? "¥" : "\\"), ...[..."|~`{}+*<>?"].map(lit), d("RETURN", 0x0D)]
+        : [c("CTRL", "mod", "dark"), ...letters("asdfghjkl"), c(";", "+"), c(":", "*"), d("RETURN", 0x0D)];
+      const r3Items = fnOn
+        ? [c("SHIFT", "mod", "dark"), d("ESC", 0x1B), ...[...'_-^@:;,./'].map(lit), d("↑", 0x1E), c(jp ? "かな" : "ALT CHAR", "kana", "orange")]
+        : [c("SHIFT", "mod", "dark"), ...letters("zxcvbnm"), c(",", "<"), c(".", ">"), c("/", "?"), d("↑", 0x1E), c(jp ? "かな" : "ALT CHAR", "kana", "orange")];
+
+      const place = (el, x, y, w) => {
+        el.dataset.x = String(x); el.dataset.y = String(y); el.dataset.w = String(w);
+        el.dataset.full = `${x},${w}`;
+        plate.appendChild(el);
+        dynamicEls.push(el);
+      };
+      r0Items.forEach((spec, idx) => place(makeButton(spec[0], spec[1], spec[2], padPx, fszPx, "1"), idx, 0, 1));
+      place(topRight, 12, 0, 1);
+
+      let rx = 0;
+      r1Items.forEach((spec, idx) => {
+        const w = idx === 0 ? 1.4 : (idx === r1Items.length - 1 ? 2.1 : 1);
+        place(makeButton(spec[0], spec[1], spec[2], padPx, fszPx, "1"), rx, 1, w);
+        rx += w;
+      });
+      rx = 0;
+      r2Items.forEach((spec, idx) => {
+        const w = idx === 0 ? 1.6 : (idx === r2Items.length - 1 ? 1.9 : 1);
+        place(makeButton(spec[0], spec[1], spec[2], padPx, fszPx, "1"), rx, 2, w);
+        rx += w;
+      });
+      rx = 0;
+      r3Items.forEach((spec, idx) => {
+        const w = idx === 0 ? 2.0 : (idx === r3Items.length - 1 ? 1.5 : 1);
+        place(makeButton(spec[0], spec[1], spec[2], padPx, fszPx, "1"), rx, 3, w);
+        rx += w;
+      });
+
+      oskBtnRefs = oskBtnRefs.filter((ref) => ref.btn.isConnected);
+      if (window.syncTopBarLeds) window.syncTopBarLeds();
+      if (window.arrangeOskPlate) window.arrangeOskPlate();
+    };
+    compactRefresh();
   }
-  function buildGrid(padPx, fszPx, utils) {
-    const game = oskMode.startsWith("game"), cols = game ? 10 : 13;
-    const wrap = document.createElement("div");
-    wrap.style.cssText = `display:grid;grid-template-columns:repeat(${cols},minmax(0,1fr));gap:3px;width:min(${cols * 44}px, calc(100cqw - 18px))`;
-    let sigs = [], els = [];
-    const make = (cell) => {
-      let el;
-      if (!cell) el = document.createElement("span");
-      else if (cell === "fn" || cell === "swap") {
-        el = document.createElement("button");
-        el.textContent = cell === "fn" ? (fnState === 2 ? "fn🔒" : fnState ? "fn●" : "fn") : "⇔";
-        el.dataset.oskUtil = "1"; el.dataset.cap = "orange";
-        el.style.cssText = `background:#bc4229;color:#fff;border:1px solid ${fnState && cell === "fn" ? "#6f8" : "#888"};border-radius:4px;font:700 ${fszPx} monospace`;
-        el.onclick = (e) => {
-          e.stopPropagation();
-          if (cell === "swap") gameLeft = !gameLeft;
-          else { const now = performance.now(); fnState = fnState === 0 ? 1 : (fnState === 1 && now - fnTapAt < 450 ? 2 : 0); fnTapAt = now; }
-          gridRefresh();
-        };
-      } else {
-        el = makeButton(cell[0], cell[1], cell[2], "4px 0", fszPx, "1");
-        el.onpointerup && el.addEventListener("pointerup", () => { if (fnState === 1 && !el.dataset.oskKey.match(/SHIFT|CTRL|GRAPH/)) setTimeout(() => { fnState = 0; gridRefresh && gridRefresh(); }, 30); });
-      }
-      el.style.minHeight = "34px"; el.style.minWidth = "0";
-      if (cell && cell[3] > 1 && typeof cell !== "string") el.style.gridColumn = `span ${cell[3]}`;
+
+  function buildGamePlate(padPx, fszPx, modeBtn, hideBtn, pBtn) {
+    const plate = document.createElement("div");
+    plate.className = "plate";
+    plate.dataset.layout = "game";
+    plate.style.cssText = "position:relative;flex:none";
+
+    const place = (el, x, y, w, sideTag = "") => {
+      el.dataset.x = String(x); el.dataset.y = String(y); el.dataset.w = String(w);
+      el.dataset.full = `${x},${w}`;
+      if (sideTag) el.dataset.gameSide = sideTag;
+      plate.appendChild(el);
       return el;
     };
-    gridRefresh = () => {
-      const cells = gridRows().flat();
-      cells.forEach((cell, i) => {
-        const sig = JSON.stringify(cell) + (cell === "fn" ? fnState : "");
-        if (sigs[i] === sig) return;
-        const el = make(cell);
-        if (els[i]) els[i].replaceWith(el); else wrap.append(el);
-        els[i] = el; sigs[i] = sig;
-      });
-      oskBtnRefs = oskBtnRefs.filter((ref) => ref.btn.isConnected || !wrap.isConnected);
+
+    [..."1234567890"].forEach((k, i) => place(makeButton(k, "!\"#$%&'()"[i] || "", "alpha", padPx, fszPx, "1"), i, 0, 1));
+
+    const swapBtn = document.createElement("button");
+    swapBtn.id = "btn-game-swap";
+    swapBtn.textContent = "⇔";
+    swapBtn.title = "Swap left and right game sections";
+    swapBtn.dataset.oskUtil = "1";
+    swapBtn.dataset.cap = "dark";
+    swapBtn.style.cssText = `flex:1;min-width:22px;padding:${padPx};font:700 ${fszPx} system-ui,sans-serif;background:rgba(46,48,56,0.92);color:#eee;border:1px solid rgba(130,135,150,0.65);border-radius:4px;cursor:pointer;touch-action:none;display:inline-flex;align-items:center;justify-content:center;line-height:1.05`;
+    swapBtn.onclick = (e) => {
+      e.stopPropagation();
+      gameLeft = !gameLeft;
+      updateGameSides();
     };
-    gridRefresh();
-    const bar = document.createElement("div");
-    bar.style.cssText = "display:flex;gap:3px;justify-content:flex-end";
-    for (const u of utils) { u.style.flex = "0 0 auto"; u.style.minHeight = "24px"; bar.append(u); }
-    kb.append(bar, wrap);
+
+    place(modeBtn, 3, 1, 1);
+    place(hideBtn, 4, 1, 1);
+    place(pBtn, 5, 1, 1);
+    place(swapBtn, 6, 1, 1);
+    place(makeButton("Y", "y", "alpha", padPx, fszPx, "1"), 3, 2, 2);
+    place(makeButton("N", "n", "alpha", padPx, fszPx, "1"), 5, 2, 2);
+    place(makeButton("RETURN", 0x0D, "dark", padPx, fszPx, "1"), 3, 3, 4);
+
+    const upEl = place(makeButton("↑", 0x1E, "dark", padPx, fszPx, "1"), 1, 1, 1, "dpad");
+    const leftEl = place(makeButton("←", 0x1D, "dark", padPx, fszPx, "1"), 0, 2, 1, "dpad");
+    const rightEl = place(makeButton("→", 0x1C, "dark", padPx, fszPx, "1"), 2, 2, 1, "dpad");
+    const downEl = place(makeButton("↓", 0x1F, "dark", padPx, fszPx, "1"), 1, 3, 1, "dpad");
+    const shEl = place(makeButton("SHIFT", "mod", "dark", padPx, fszPx, "1"), 7, 2, 3, "act");
+    const spEl = place(makeButton("SPACE", 0x20, "alpha", padPx, fszPx, "1"), 7, 3, 3, "act");
+
+    kb.appendChild(plate);
+    const updateGameSides = () => {
+      const padX = gameLeft ? 7 : 0;
+      const actX = gameLeft ? 0 : 7;
+      upEl.dataset.x = String(padX + 1); upEl.dataset.full = `${padX + 1},1`;
+      leftEl.dataset.x = String(padX); leftEl.dataset.full = `${padX},1`;
+      rightEl.dataset.x = String(padX + 2); rightEl.dataset.full = `${padX + 2},1`;
+      downEl.dataset.x = String(padX + 1); downEl.dataset.full = `${padX + 1},1`;
+      shEl.dataset.x = String(actX); shEl.dataset.full = `${actX},3`;
+      spEl.dataset.x = String(actX); spEl.dataset.full = `${actX},3`;
+      if (window.arrangeOskPlate) window.arrangeOskPlate();
+    };
+    updateGameSides();
   }
   // The Extra layout's symbol row: what the emulated machine has that host keyboards lack on the same layer.
   function extraKeys() {
@@ -5646,9 +5908,10 @@ const emu = new PC6001();
     b.dataset.oskKey = (k2 === "kana") ? "KANA" : ((k1 === "" && k2 === "_") ? "_" : k1);
     if (styleType === "alpha") b.dataset.alphaKey = "1";
     if (styleType === "dark" || styleType === "fn" || styleType === "orange") b.dataset.keepOrange = "1";
-    const modName = k1 === "SHIFT" ? "shift" : k1 === "CTRL" ? "ctrl" : k1 === "GRAPH" ? "graph" : null;
+    const modName = k1 === "SHIFT" ? "shift" : k1 === "CTRL" ? "ctrl" : k1 === "GRAPH" ? "graph" : (k1 === "Fn" || k1 === "fn") ? "fn" : null;
     const minW = (k2 === "kana") ? "64px" : "22px";
-    const baseCss = `flex:${flexGrow};min-width:${minW};padding:${padPx};font:700 ${fszPx} monospace;border:1px solid;border-radius:4px;cursor:pointer;touch-action:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;line-height:1.05`;
+    const fontFam = modName === "fn" ? "system-ui,sans-serif" : "monospace";
+    const baseCss = `flex:${flexGrow};min-width:${minW};padding:${padPx};font:700 ${fszPx} ${fontFam};border:1px solid;border-radius:4px;cursor:pointer;touch-action:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;line-height:1.05`;
     const ref = { btn: b, k1, k2, styleType, modName, baseCss, spanEl: null, dotEl: null };
     if (k2 === "kana") {
       const sp = document.createElement("span");
@@ -5796,7 +6059,7 @@ const emu = new PC6001();
     const osOccluded = Math.max(0, Math.min(vpH * 0.8, vr.bottom - vvBot));
     const isAnyDocked = /docked$/.test(oskMode);
     let padTop = vvTopClip, padBottom = osOccluded;
-    if (oskOpen && (isAnyDocked || (oskMode === "extra" && osOccluded > 0))) {
+    if (oskOpen && (isAnyDocked || (/^extra/.test(oskMode) && osOccluded > 0))) {
       const kbH = kb.offsetHeight || kb.getBoundingClientRect().height || 140;
       if (topAnchored && isAnyDocked) padTop = Math.max(padTop, kbH + 8);
       else padBottom = osOccluded + kbH + 8;
@@ -5819,6 +6082,125 @@ const emu = new PC6001();
   for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, (e) => {
     setTimeout(() => { for (const fn of window._oskRepeatStoppers || []) fn({ pointerId: e.pointerId }); }, 0);
   }, true);
+  const setOskModeDirect = (m, activateIfClosed = false) => {
+    kbMoveMode = false;
+    oskMode = normalizeOskMode(m);
+    if (/docked$/.test(oskMode)) oskManualPos = { x: 0, y: 0 };
+    if (activateIfClosed && !oskOpen) {
+      toggleOsk(true);
+      return;
+    }
+    window.rebuildOsk();
+    syncNativeOsKeyboard(oskOpen && !/Windows/.test(navigator.userAgent) && oskMode.startsWith("extra"));
+  };
+  window.setOskModeCanonical = (m, openState, gLeft) => {
+    if (typeof gLeft === "boolean") gameLeft = gLeft;
+    oskMode = normalizeOskMode(m);
+    if (/docked$/.test(oskMode)) oskManualPos = { x: 0, y: 0 };
+    if (typeof openState === "boolean" && openState !== oskOpen) toggleOsk(openState);
+    else if (oskOpen) window.rebuildOsk();
+  };
+
+  function openModePicker(anchorEl) {
+    const old = document.getElementById("mode-picker-pop");
+    if (old) old.remove();
+    const pop = document.createElement("div");
+    pop.id = "mode-picker-pop";
+    pop.style.cssText = "position:fixed;z-index:95;display:flex;flex-direction:column;gap:6px;padding:8px;background:#222;border:1px solid #889;border-radius:8px;max-width:min(360px,calc(100vw - 8px));box-shadow:0 6px 18px rgba(0,0,0,.6)";
+
+    const hdr = document.createElement("div");
+    hdr.style.cssText = "display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid #445;padding-bottom:5px";
+    const hdrTitle = document.createElement("span");
+    hdrTitle.textContent = "Touch Keyboard Mode";
+    hdrTitle.style.cssText = "font:600 11px system-ui,sans-serif;color:#cde";
+    const modalToggle = document.createElement("button");
+    modalToggle.id = "btn-modal-osk-toggle";
+    modalToggle.type = "button";
+    modalToggle.innerHTML = '⌨️ <i data-led="kbd" style="display:inline-block;width:7px;height:7px;border-radius:50%"></i>';
+    modalToggle.title = "Toggle on-screen keyboard (right-click / long-press: keep/open mode picker)";
+    modalToggle.setAttribute("aria-label", modalToggle.title);
+    modalToggle.style.cssText = "background:#2b2b34;color:#eee;border:1px solid #556;border-radius:4px;padding:4px 8px;font:600 11px system-ui,sans-serif;cursor:pointer;display:inline-flex;align-items:center;gap:4px";
+    bindKbdToggleButton(modalToggle, { inModal: true });
+    hdr.append(hdrTitle, modalToggle);
+    pop.appendChild(hdr);
+
+    const grid = document.createElement("div");
+    grid.style.cssText = "display:flex;flex-wrap:wrap;gap:5px";
+    for (const [mKey, mLbl] of Object.entries(modeLabels)) {
+      const opt = document.createElement("button");
+      opt.type = "button";
+      opt.textContent = mLbl;
+      opt.dataset.oskModeOpt = mKey;
+      opt.style.cssText = (mKey === oskMode ? "background:#2a7a42;border:1px solid #6f8;" : "background:#333;border:1px solid #667;") + "color:#fff;border-radius:4px;padding:6px 9px;font:11px sans-serif;cursor:pointer";
+      opt.onclick = (ev) => {
+        ev.stopPropagation();
+        pop.remove();
+        window.removeEventListener("pointerdown", closePop, true);
+        setOskModeDirect(mKey, true);
+      };
+      grid.appendChild(opt);
+    }
+    pop.appendChild(grid);
+
+    (document.fullscreenElement || document.body).appendChild(pop);
+    if (window.syncTopBarLeds) window.syncTopBarLeds();
+    const anchor = anchorEl || document.getElementById("btn-osk-top") || kb;
+    const r = anchor.getBoundingClientRect ? anchor.getBoundingClientRect() : { left: 16, top: 60, bottom: 88 };
+    const popW = pop.offsetWidth || 280, popH = pop.offsetHeight || 160;
+    const iw = window.innerWidth || 640, ih = window.innerHeight || 480;
+    pop.style.left = Math.max(4, Math.min(iw - popW - 4, r.left)) + "px";
+    pop.style.top = (r.top > popH + 8 ? r.top - popH - 6 : Math.min(ih - popH - 4, r.bottom + 6)) + "px";
+    function closePop(ev) {
+      if (!pop.isConnected) { window.removeEventListener("pointerdown", closePop, true); return; }
+      if (!pop.contains(ev.target)) {
+        pop.remove();
+        window.removeEventListener("pointerdown", closePop, true);
+      }
+    }
+    setTimeout(() => window.addEventListener("pointerdown", closePop, true), 10);
+  }
+
+  function bindKbdToggleButton(btn, opts = {}) {
+    if (!btn) return;
+    let holdTimer = null, holdFired = false, ctxFired = false, downX = 0, downY = 0, ptrId = null;
+    const clearHold = () => { if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; } };
+    btn.onpointerdown = (e) => {
+      ctxFired = false;
+      if (e.button === 2) return;
+      e.stopPropagation();
+      holdFired = false;
+      ptrId = e.pointerId;
+      downX = e.clientX; downY = e.clientY;
+      clearHold();
+      holdTimer = setTimeout(() => {
+        holdTimer = null;
+        holdFired = true;
+        openModePicker(btn);
+      }, 420);
+    };
+    btn.onpointermove = (e) => {
+      if (holdTimer && e.pointerId === ptrId && Math.hypot(e.clientX - downX, e.clientY - downY) > 12) clearHold();
+    };
+    btn.onpointerup = btn.onpointercancel = (e) => {
+      if (e.pointerId === ptrId) clearHold();
+    };
+    btn.oncontextmenu = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      clearHold();
+      ctxFired = true;
+      setTimeout(() => { ctxFired = false; }, 80);
+      openModePicker(btn);
+    };
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      if (holdFired || ctxFired) { holdFired = false; ctxFired = false; return; }
+      toggleOsk();
+      if (opts.inModal && window.syncTopBarLeds) window.syncTopBarLeds();
+    };
+  }
+  window.bindKbdToggleButton = bindKbdToggleButton;
+
   window.rebuildOsk = () => {
     window.stopAllTouchKeyRepeats();
     kb.innerHTML = "";
@@ -5844,7 +6226,7 @@ const emu = new PC6001();
       return b;
     };
 
-    const pBtn = makeUtilKey("btn-paste-osk", "PASTE\nIMPORT", "Paste (shift: Import). Long-press/right-click for both actions");
+    const pBtn = makeUtilKey("btn-paste-osk", effShift() ? "IMPORT" : "PASTE\nIMPORT", "Paste (shift: Import). Long-press/right-click for both actions");
     pBtn.style.whiteSpace = "pre-line";
     const impIn = document.createElement("input");
     impIn.type = "file"; impIn.accept = ".txt,text/plain"; impIn.hidden = true;
@@ -5862,21 +6244,21 @@ const emu = new PC6001();
       pop.style.cssText = "position:fixed;z-index:96;display:flex;gap:6px;padding:8px;background:#222;border:1px solid #889;border-radius:8px";
       for (const [label, fn] of [["Paste", doPaste], ["Import", doImport]]) {
         const b = document.createElement("button"); b.textContent = label;
-        b.style.cssText = "padding:8px 12px;background:#333;color:#fff;border:1px solid #778;border-radius:5px";
+        b.style.cssText = "padding:8px 12px;background:#333;color:#fff;border:1px solid #778;border-radius:5px;cursor:pointer";
         b.onclick = e => { e.stopPropagation(); pop.remove(); fn(); }; pop.append(b);
       }
       (document.fullscreenElement || document.body).append(pop);
       const r = pBtn.getBoundingClientRect();
-      pop.style.left = Math.max(4, Math.min(innerWidth-pop.offsetWidth-4, r.left))+"px";
-      pop.style.top = Math.max(4, Math.min(innerHeight-pop.offsetHeight-4, r.top-pop.offsetHeight-5))+"px";
-      const close = e => { if (!pop.contains(e.target)) { pop.remove(); window.removeEventListener("pointerdown",close,true); } };
-      setTimeout(()=>window.addEventListener("pointerdown",close,true),0);
+      pop.style.left = Math.max(4, Math.min(innerWidth - pop.offsetWidth - 4, r.left)) + "px";
+      pop.style.top = Math.max(4, Math.min(innerHeight - pop.offsetHeight - 4, r.top - pop.offsetHeight - 5)) + "px";
+      const close = e => { if (!pop.contains(e.target)) { pop.remove(); window.removeEventListener("pointerdown", close, true); } };
+      setTimeout(() => window.addEventListener("pointerdown", close, true), 0);
     };
-    let pasteHold = null, pasteHeld = false;
-    pBtn.onclick = e => { e.stopPropagation(); if (pasteHeld) { pasteHeld=false; return; } if (effShift()) doImport(); else doPaste(); };
-    pBtn.onpointerdown = e => { if (e.button!==0) return; pasteHeld=false; pasteHold=setTimeout(()=>{pasteHeld=true;openPastePicker();},450); };
+    let pasteHold = null, pasteHeld = false, pasteCtx = false;
+    pBtn.onclick = e => { e.stopPropagation(); if (pasteHeld || pasteCtx) { pasteHeld = false; pasteCtx = false; return; } if (effShift()) doImport(); else doPaste(); };
+    pBtn.onpointerdown = e => { pasteCtx = false; if (e.button !== 0) return; pasteHeld = false; clearTimeout(pasteHold); pasteHold = setTimeout(() => { pasteHeld = true; openPastePicker(); }, 450); };
     pBtn.onpointerup = pBtn.onpointercancel = () => clearTimeout(pasteHold);
-    pBtn.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); clearTimeout(pasteHold); pasteHeld=true; openPastePicker(); };
+    pBtn.oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); clearTimeout(pasteHold); pasteCtx = true; setTimeout(() => { pasteCtx = false; }, 80); openPastePicker(); };
 
     let mvBtn = null;
     let osBtn = null;
@@ -5889,53 +6271,23 @@ const emu = new PC6001();
       osBtn.onclick = (e) => { e.stopPropagation(); if (!osBtn.disabled) syncNativeOsKeyboard(true); };
     }
 
-    const modeLabels = {
-      float: "Full❖", "float-docked": "Full⤓",
-      "float-large": "Full🗚❖", "float-large-docked": "Full🗚⤓",
-      mini: "Compact❖", "mini-docked": "Compact⤓",
-      "mini-large": "Compact🗚❖", "mini-large-docked": "Compact🗚⤓",
-      game: "Game❖", "game-docked": "Game⤓",
-      "game-large": "Game🗚❖", "game-large-docked": "Game🗚⤓",
-      extra: "Extra+OS❖", "extra-docked": "Extra+OS⤓",
-      "extra-large": "Extra+OS🗚❖", "extra-large-docked": "Extra+OS🗚⤓"
-    };
-    const modeBtn = makeUtilKey("btn-osk-mode", "Mode", `KB Mode: ${modeLabels[oskMode] || "Float"} (Click to cycle, hold/right-click to pick)`);
-    const setOskModeDirect = (m) => {
-      kbMoveMode = false;
-      oskMode = m;
-      if (/docked$/.test(m)) oskManualPos = { x: 0, y: 0 };
-      window.rebuildOsk();
-      syncNativeOsKeyboard(oskOpen && !/Windows/.test(navigator.userAgent) && m.startsWith("extra"));
-    };
-    const openModePicker = () => {
-      const old = document.getElementById("mode-picker-pop");
-      if (old) old.remove();
-      const pop = document.createElement("div");
-      pop.id = "mode-picker-pop";
-      pop.style.cssText = "position:fixed;z-index:95;display:flex;flex-wrap:wrap;gap:5px;padding:6px;background:#222;border:1px solid #889;border-radius:8px";
-      for (const [mKey, mLbl] of Object.entries(modeLabels)) {
-        const opt = document.createElement("button");
-        opt.textContent = mLbl;
-        opt.style.cssText = (mKey === oskMode ? "background:#2a7a42;border:1px solid #6f8;" : "background:#333;border:1px solid #667;") + "color:#fff;border-radius:4px;padding:6px 9px;font:11px sans-serif;cursor:pointer";
-        opt.onclick = (ev) => { ev.stopPropagation(); pop.remove(); setOskModeDirect(mKey); };
-        pop.appendChild(opt);
-      }
-      (document.fullscreenElement || document.body).appendChild(pop);
-      const r = modeBtn.getBoundingClientRect();
-      pop.style.left = Math.max(4, Math.min(innerWidth - pop.offsetWidth - 4, r.left)) + "px";
-      pop.style.top = (r.top > pop.offsetHeight + 8 ? r.top - pop.offsetHeight - 6 : r.bottom + 6) + "px";
-      const closePop = (ev) => { if (!pop.contains(ev.target)) { pop.remove(); window.removeEventListener("pointerdown", closePop, true); } };
-      setTimeout(() => window.addEventListener("pointerdown", closePop, true), 10);
-    };
-    let modeHoldTimer = null, modeHoldFired = false;
-    if (!isDocked) { modeBtn.textContent = "Move\nMode"; modeBtn.style.cssText += ";white-space:pre-line;line-height:1;font-size:8px;touch-action:none"; }
-    modeBtn.title = `Keyboard: ${modeLabels[oskMode]}. Click for next layout, hold to pick${isDocked ? "" : ", drag to move"}.`;
+    const modeBtn = makeUtilKey("btn-osk-mode", isDocked ? "MODE" : "MOVE\nMODE", `KB Mode: ${modeLabels[oskMode] || "Full❖"} (Click to cycle, hold/right-click to pick)`);
+    let modeHoldTimer = null, modeHoldFired = false, modeCtx = false;
+    if (isDocked) {
+      modeBtn.style.whiteSpace = "nowrap";
+    } else {
+      modeBtn.style.whiteSpace = "pre-line";
+      modeBtn.style.lineHeight = "1";
+      modeBtn.style.fontSize = "8px";
+    }
+    modeBtn.title = `Keyboard: ${modeLabels[oskMode]}. Click for next layout, hold/right-click to pick${isDocked ? "" : ", drag to move"}.`;
     modeBtn.onpointerdown = (e) => {
+      modeCtx = false;
       if (e.button === 2) return;
       e.stopPropagation(); e.preventDefault();
       modeHoldFired = false;
       clearTimeout(modeHoldTimer);
-      modeHoldTimer = setTimeout(() => { modeHoldFired = true; openModePicker(); }, 420);
+      modeHoldTimer = setTimeout(() => { modeHoldFired = true; openModePicker(modeBtn); }, 420);
       const x = e.clientX, y = e.clientY, base = { ...oskManualPos }, id = e.pointerId;
       const move = (m) => {
         if (m.pointerId !== id || isDocked || (!modeHoldFired && Math.hypot(m.clientX - x, m.clientY - y) < 6)) return;
@@ -5951,23 +6303,31 @@ const emu = new PC6001();
       };
       for (const [t, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", up]]) window.addEventListener(t, f, true);
     };
-    modeBtn.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); clearTimeout(modeHoldTimer); openModePicker(); };
+    modeBtn.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); clearTimeout(modeHoldTimer); modeCtx = true; setTimeout(() => { modeCtx = false; }, 80); openModePicker(modeBtn); };
     modeBtn.onclick = (e) => {
       e.stopPropagation();
-      if (modeHoldFired) { modeHoldFired = false; return; }
+      if (modeHoldFired || modeCtx) { modeHoldFired = false; modeCtx = false; return; }
       const order = Object.keys(modeLabels);
-      setOskModeDirect(order[(order.indexOf(oskMode) + 1) % order.length]);
+      setOskModeDirect(order[(order.indexOf(oskMode) + 1) % order.length], false);
     };
 
-    const hideBtn = makeUtilKey("btn-hide-osk", "⌨", "Hide keyboard");
-    hideBtn.onclick = (e) => { e.stopPropagation(); toggleOsk(false); };
+    const hideBtn = makeUtilKey("btn-hide-osk", "⌨", "Toggle keyboard (right-click / long-press: choose layout)");
+    bindKbdToggleButton(hideBtn);
 
     const rows = isExtra ? getExtraRows() : (emu.sub.layout === "us" ? US_ROWS : JP_ROWS);
     kb.appendChild(impIn);
+    kb.dataset.oskLabel = modeLabels[oskMode] || "Full❖";
 
-    gridRefresh = null; extraShift = effShift();
-    if (/^(mini|game)/.test(oskMode)) {
-      buildGrid(padPx, fszPx, [modeBtn, hideBtn, pBtn]);
+    compactRefresh = null; extraShift = effShift();
+    if (/^mini/.test(oskMode)) {
+      buildCompactPlate(padPx, fszPx, modeBtn, hideBtn, pBtn);
+      if (window.syncTopBarLeds) window.syncTopBarLeds();
+      if (typeof layoutTouchControls === "function") layoutTouchControls();
+      return;
+    }
+    if (/^game/.test(oskMode)) {
+      buildGamePlate(padPx, fszPx, modeBtn, hideBtn, pBtn);
+      if (window.syncTopBarLeds) window.syncTopBarLeds();
       if (typeof layoutTouchControls === "function") layoutTouchControls();
       return;
     }
@@ -6026,6 +6386,7 @@ const emu = new PC6001();
       }
       kb.appendChild(rDiv);
     }
+    if (window.arrangeOskPlate) window.arrangeOskPlate();
     if (typeof layoutTouchControls === "function") layoutTouchControls();
   };
 
@@ -6047,7 +6408,7 @@ const emu = new PC6001();
 
   document.getElementById("btn-touch").onclick = toggleTouchUi;
   document.getElementById("t-top-ui").onclick = (e) => { e.stopPropagation(); toggleTouchUi(); };
-  document.getElementById("btn-osk-top").onclick = () => toggleOsk();
+  bindKbdToggleButton(document.getElementById("btn-osk-top"));
 
 
   const moveBtn = document.getElementById("t-top-move");
@@ -6262,6 +6623,7 @@ const emu = new PC6001();
 /* SCANLINES: black out the lower half of every source row. */
 (function() {
   const label = document.createElement("label");
+  label.id = "lbl-scanlines";
   label.innerHTML = '<input type="checkbox" id="chk-scanlines"> Scanlines';
   const bar = document.querySelector("#toolbar select");
   bar.after(label);
@@ -6269,7 +6631,7 @@ const emu = new PC6001();
   let slCanvas = null, slH = 0;
   vdg.present = function(...args) {
     present.apply(this, args);
-    if (!box.checked) return;
+    if (!box.checked || window._scanlinesFit === false) return;
     const c = this.canvas, g = c.getContext("2d");
     if (!slCanvas || slH !== c.height) {
       slH = c.height;
@@ -6345,24 +6707,27 @@ const emu = new PC6001();
     b.title = title; b.setAttribute("aria-label", title);
   };
   const tkb = document.createElement("button");
-  tkb.id = "t-top-kbd"; tkb.onclick = (e) => { e.stopPropagation(); $("btn-osk-top").click(); };
+  tkb.id = "t-top-kbd";
   $("t-top-ui").before(tkb);
   for (const id of ["btn-touch", "t-top-ui"]) icon($(id), "\u{1F579}\uFE0F", "joy", "Touch joystick");
-  for (const id of ["btn-osk-top", "t-top-kbd"]) icon($(id), "\u2328\uFE0F", "kbd", "On-screen keyboard");
+  for (const id of ["btn-osk-top", "t-top-kbd"]) {
+    icon($(id), "\u2328\uFE0F", "kbd", "On-screen keyboard (right-click / long-press: choose layout)");
+    if (window.bindKbdToggleButton) window.bindKbdToggleButton($(id));
+  }
   const byText = (t) => [...document.querySelectorAll("#toolbar button")].find((b) => b.textContent.trim() === t);
   $("btn-pwr-led").after(...[byText("Save state"), byText("Load state")].filter(Boolean));
   $("btn-kana-led").after($("btn-osk-top"), $("btn-touch"), $("btn-touch-swap"));
 
-    const sync = () => {
+  const sync = window.syncTopBarLeds = () => {
     const hide = $("btn-hide-osk");
-    if (hide && !hide.querySelector("[data-led]")) icon(hide, "\u2328\uFE0F", "kbd", "Hide keyboard");
+    if (hide && !hide.querySelector("[data-led]")) icon(hide, "\u2328\uFE0F", "kbd", "Toggle keyboard (right-click / long-press: choose layout)");
     const on = { joy: $("t-top-ui").closest(".active") !== null, kbd: kb.classList.contains("open") };
     document.querySelectorAll("[data-led]").forEach((l) => {
       const c = !on[l.dataset.led] ? "#333" : l.dataset.led === "joy" ? "#fd3" : "#39f";
       if (l.dataset.c !== c) { l.dataset.c = c; l.style.background = c; }
     });
   };
-  new MutationObserver(sync).observe(kb, { childList: true, subtree: true });
+  new MutationObserver(sync).observe(kb, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   setInterval(sync, 150); sync();
 })();
 
@@ -6440,10 +6805,23 @@ const emu = new PC6001();
   }, true);
 })();
 
-/* KEY GEOMETRY measured from a PC-6001 photo, in key units. One unit is 19.05mm (72 CSS px) when docked or large. */
+/* KEY GEOMETRY measured from a PC-6001 photo, in key units. One unit is 19.05mm (~72 CSS px) when large. */
 (function() {
   const kb = document.getElementById("mini-kb"), W = 18.65;
-  // [left, width] per key; rows of character keys run consecutively from their first position
+  let cachedPitchPx = 0;
+  function getLargeKeyPitchPx() {
+    if (cachedPitchPx > 0) return cachedPitchPx;
+    try {
+      const probe = document.createElement("div");
+      probe.style.cssText = "position:fixed;left:-9999px;top:0;width:19.05mm;height:1px;visibility:hidden;pointer-events:none";
+      document.body.appendChild(probe);
+      const px = probe.getBoundingClientRect().width;
+      probe.remove();
+      if (px > 40 && px < 140) { cachedPitchPx = px; return cachedPitchPx; }
+    } catch (_) {}
+    cachedPitchPx = 72;
+    return cachedPitchPx;
+  }
   const run = (x, n) => Array.from({ length: n }, (_, i) => [x + i, 1]);
   const spec = [
     { y: 0, keys: () => [[2.15, 2], [4.15, 2], [6.15, 2], [8.15, 2], [10.15, 2], [13.1, 1], [14.1, 1], [16.4, 1], [17.4, 1], [14, 1, 1]] },
@@ -6454,8 +6832,18 @@ const emu = new PC6001();
     { y: 5.1, keys: () => [[3.1, 1], [4.5, 6.4], [17.05, 1, -3.1], [16.6, 1, -2.1], [17.65, 1, -2.1], [17.2, 1, -1.1]] }
   ];
   const SHORT = { SHIFT: "\u21E7", CTRL: "\u2303", GRAPH: "GRAPH", RETURN: "\u23CE" }, LONG = { "\u21E7": "SHIFT", "\u2303": "CTRL", "\u25A6": "GRAPH", "\u23CE": "RETURN" };
-  const fit = window.fitOskLabels = () => kb.querySelectorAll("button[data-cap]").forEach((b) => {
-    if (b.children.length) return;
+  const fit = window.fitOskLabels = () => kb.querySelectorAll("button").forEach((b) => {
+    if (b.dataset.oskUtil) {
+      b.style.removeProperty("font-size");
+      const u = parseFloat(b.style.height) + 3 || 34;
+      const baseSz = Math.max(7.5, Math.round(u * 0.22));
+      b.style.setProperty("font-size", baseSz + "px", "important");
+      if (b.scrollWidth > b.clientWidth + 1 && baseSz > 7) {
+        b.style.setProperty("font-size", Math.max(7, Math.floor(baseSz * (b.clientWidth / Math.max(1, b.scrollWidth)))) + "px", "important");
+      }
+      return;
+    }
+    if (!b.dataset.cap || b.children.length) return;
     const m = b.textContent.match(/^(SHIFT|CTRL|GRAPH|RETURN|\u21E7|\u2303|\u25A6|\u23CE)(.*)$/u);
     if (!m) return;
     const name = LONG[m[1]] || m[1], set = (t) => { if (b.textContent !== t) b.textContent = t; };
@@ -6468,14 +6856,20 @@ const emu = new PC6001();
     }
   });
   let lastSize = "";
-  const arrange = () => {
+  const arrange = window.arrangeOskPlate = () => {
     if (!kb.classList.contains("open")) return;
     observer.disconnect();
-    if (!kb.querySelector(".plate")) {
+    const curOskMode = kb.dataset.oskMode || "float";
+    const isLarge = /-large/.test(curOskMode);
+    const uTarget = isLarge ? getLargeKeyPitchPx() : 42;
+    const vp = document.getElementById("viewport");
+    const vpW = vp.clientWidth || 640, vpH = vp.clientHeight || 432;
+
+    if (!kb.querySelector(".plate") && !/^extra/i.test(curOskMode)) {
       const rows = [...kb.children].filter((r) => r.querySelector("button")).slice(-6);
       if (rows.length === 6) {
         const plate = document.createElement("div");
-        plate.className = "plate"; plate.style.cssText = "position:relative;flex:none";
+        plate.className = "plate"; plate.dataset.layout = "full"; plate.style.cssText = "position:relative;flex:none";
         rows.forEach((row, r) => {
           const allBtns = [...row.querySelectorAll("button")];
           const nonUtil = allBtns.filter((b) => !b.dataset.oskUtil);
@@ -6498,15 +6892,15 @@ const emu = new PC6001();
         kb.appendChild(plate);
       }
     }
+
     const plate = kb.querySelector(".plate");
-    const curOskMode = kb.dataset.oskMode || "float";
-    if (!plate && /extra/i.test(curOskMode)) {
-      const vp = document.getElementById("viewport"); let u = Math.min(isLarge ? 72 : 42, (vp.clientWidth - 24) / 12.6, (vp.clientHeight * 0.66) / 6.2);
+    if (!plate && /^extra/i.test(curOskMode)) {
+      let u = Math.min(uTarget, (vpW - 24) / 12.6, (vpH * 0.66) / 6.2);
       const widest = Math.max(...[...kb.children].map((row) => row.querySelectorAll("button").length));
-      u = Math.min(u, (vp.clientWidth - 24) / Math.max(1, widest + 0.4));
+      u = Math.min(u, (vpW - 24) / Math.max(1, widest + 0.4));
       const need = Math.max(...[...kb.children].map((row) => [...row.querySelectorAll("button")].reduce((n, b) => n + ({ TAB: 1.4, CTRL: 1.6, SHIFT: 2, RETURN: 1.9 }[b.textContent.trim()] || 1), 0)));
-      if (need * u > vp.clientWidth - 24 && (vp.clientWidth - 24) / need >= 30) u = (vp.clientWidth - 24) / need;
-      else if (need * u > vp.clientWidth - 24) u = Math.min(u, 29.9);
+      if (need * u > vpW - 24 && (vpW - 24) / need >= 30) u = (vpW - 24) / need;
+      else if (need * u > vpW - 24) u = Math.min(u, 29.9);
       const UNITS = { TAB: 1.4, CTRL: 1.6, SHIFT: 2, RETURN: 1.9, "\u23CE": 1.9, "\u2303": 1.6, "\u21E7": 2 };
       kb.querySelectorAll("[data-arrow-spacer]").forEach((s) => { s.style.width = (u - 3) + "px"; s.style.display = "inline-block"; });
       kb.querySelectorAll("button").forEach((b) => {
@@ -6520,31 +6914,71 @@ const emu = new PC6001();
       });
       fit();
     }
+
     if (plate) {
-      const vp = document.getElementById("viewport");
-      let u = Math.min(/-large/.test(curOskMode) ? 72 : 42, (vp.clientWidth - 24) / W, (vp.clientHeight * 0.66) / 6.2);
+      const layout = plate.dataset.layout || "full";
       const keys = [...plate.querySelectorAll("button")];
-      for (const b of keys) { if (!b.dataset.full) b.dataset.full = b.dataset.x + "," + b.dataset.w; [b.dataset.x, b.dataset.w] = b.dataset.full.split(","); }
-      let width = W;
-      if (u < 26) {
-        const rowsByY = {};
-        for (const b of keys) if (+b.dataset.x < 16) (rowsByY[Math.round(b.dataset.y)] ||= []).push(b);
-        let main = 0;
-        for (const row of Object.values(rowsByY)) {
-          let x = 0;
-          for (const b of row.sort((p, q) => p.dataset.x - q.dataset.x)) { const w = b.textContent.trim() === "SPACE" ? 4 : 1; b.dataset.x = x; b.dataset.w = w; x += w; }
-          main = Math.max(main, x);
-        }
-        for (const b of keys) if (b.dataset.full.split(",")[0] >= 16) b.dataset.x = main + (b.dataset.full.split(",")[0] - 16.4);
-        width = main + 2.4;
-        u = Math.min(42, (vp.clientWidth - 24) / width, (vp.clientHeight * 0.66) / 6.2);
+      for (const b of keys) {
+        if (!b.dataset.full) b.dataset.full = b.dataset.x + "," + b.dataset.w;
+        [b.dataset.x, b.dataset.w] = b.dataset.full.split(",");
       }
-      plate.style.width = width * u + "px"; plate.style.height = 6.1 * u + "px";
+      let width = W, height = 6.1, u;
+      if (layout === "game") {
+        width = 10; height = 4.05;
+        u = Math.min(uTarget, (vpW - 24) / width, (vpH * 0.66) / height);
+      } else if (layout === "compact") {
+        width = 14.5; height = 5.05;
+        u = Math.min(uTarget, (vpW - 24) / width, (vpH * 0.66) / height);
+        if (u < 26) {
+          const staggers = [0, 0.4, 0.6, 1.0, 0];
+          const rowsByY = {};
+          for (const b of keys) (rowsByY[Math.round(b.dataset.y)] ||= []).push(b);
+          const canKeepStagger = (vpW - 24) / 14.0 >= 18;
+          let maxW = 0;
+          for (const [ry, row] of Object.entries(rowsByY)) {
+            let x = canKeepStagger ? (staggers[Number(ry)] || 0) : 0;
+            for (const b of row.sort((p, q) => p.dataset.x - q.dataset.x)) {
+              const w = b.textContent.trim() === "SPACE" ? 4 : 1;
+              b.dataset.x = x; b.dataset.w = w; x += w;
+            }
+            maxW = Math.max(maxW, x);
+          }
+          width = maxW;
+          u = Math.min(uTarget, (vpW - 24) / width, (vpH * 0.66) / height);
+        }
+      } else {
+        u = Math.min(uTarget, (vpW - 24) / W, (vpH * 0.66) / 6.2);
+        if (u < 26) {
+          const staggers = [0, 0, 0.4, 0.6, 1.0, 0];
+          const rowsByY = {};
+          for (const b of keys) if (+b.dataset.x < 16) (rowsByY[Math.round(b.dataset.y)] ||= []).push(b);
+          const canKeepStagger = (vpW - 24) / 17.0 >= 18;
+          let main = 0;
+          for (const [ry, row] of Object.entries(rowsByY)) {
+            let x = canKeepStagger ? (staggers[Number(ry)] || 0) : 0;
+            for (const b of row.sort((p, q) => p.dataset.x - q.dataset.x)) {
+              const w = b.textContent.trim() === "SPACE" ? 4 : 1;
+              b.dataset.x = x; b.dataset.w = w; x += w;
+            }
+            main = Math.max(main, x);
+          }
+          for (const b of keys) if (+b.dataset.full.split(",")[0] >= 16) b.dataset.x = main + (+b.dataset.full.split(",")[0] - 16.4);
+          width = main + 2.4;
+          u = Math.min(uTarget, (vpW - 24) / width, (vpH * 0.66) / 6.2);
+        }
+      }
+      plate.style.width = width * u + "px";
+      plate.style.height = height * u + "px";
       plate.querySelectorAll("button").forEach((b) => {
         const set = (p, v) => b.style.setProperty(p, v, "important");
-        set("position", "absolute"); set("left", b.dataset.x * u + "px"); set("top", b.dataset.y * u + "px");
-        set("width", b.dataset.w * u - 3 + "px"); set("height", u - 3 + "px");
-        set("min-width", "0"); set("padding", "0 1px"); set("margin", "0"); set("font-size", Math.max(8, Math.round(u * (b.dataset.oskUtil ? 0.22 : (/^F\d+$/.test(b.textContent.trim()) ? 0.31 : (b.textContent.replace(/[●¹🔒]/g, "").length > 2 ? 0.25 : 0.40))))) + "px");
+        set("position", "absolute");
+        set("left", (+b.dataset.x) * u + "px");
+        set("top", (+b.dataset.y) * u + "px");
+        set("width", (+b.dataset.w) * u - 3 + "px");
+        set("height", u - 3 + "px");
+        set("min-width", "0"); set("padding", "0 1px"); set("margin", "0");
+        const txt = b.textContent.trim();
+        set("font-size", Math.max(8, Math.round(u * (b.dataset.oskUtil ? 0.22 : (/^F\d+$/.test(txt) ? 0.31 : (b.textContent.replace(/[●¹🔒]/g, "").length > 2 ? 0.25 : 0.40))))) + "px");
       });
       fit();
       const size = kb.offsetWidth + "x" + kb.offsetHeight;
@@ -6553,7 +6987,7 @@ const emu = new PC6001();
     watch();
   };
   const observer = new MutationObserver(arrange);
-  const watch = () => observer.observe(kb, { childList: true, attributes: true, attributeFilter: ["class"] }); // direct children only: relabelling must not re-enter
+  const watch = () => observer.observe(kb, { childList: true, attributes: true, attributeFilter: ["class"] });
   const st = document.createElement("style");
   st.textContent = "#mini-kb{width:max-content!important;max-width:calc(100cqw - 4px)!important;max-height:80vh!important}";
   document.head.appendChild(st);
@@ -6596,11 +7030,23 @@ const emu = new PC6001();
   const full = window.exportMachineState, fullRestore = window.restoreMachineState;
   const getExtra = () => ({ psgAddr: emu.psg.addr, psgTick: emu.psg.tickAcc, tapeTimer: emu.sub.tapeTimer, timerPending: !!emu.timerPending });
   const applyExtra = (x = {}) => { emu.psg.addr = x.psgAddr || 0; emu.psg.tickAcc = x.psgTick || 0; emu.sub.tapeTimer = x.tapeTimer || 0; emu.timerPending = !!x.timerPending; if (emu.audioRing) emu.rTail = emu.rHead; };
-  window.exportMachineState = () => { const st = full(); st.extra = getExtra(); st.config.scanlines = document.getElementById("chk-scanlines").checked; return st; };
+  window.exportMachineState = () => {
+    const st = full();
+    st.extra = getExtra();
+    st.config.scanlines = document.getElementById("chk-scanlines").checked;
+    if (window.getOskMode) st.config.oskMode = window.getOskMode();
+    if (window.isOskOpen) st.config.oskOpen = window.isOskOpen();
+    if (window.getGameLeft) st.config.gameLeft = window.getGameLeft();
+    return st;
+  };
   window.restoreMachineState = async (st) => {
     const ok = await fullRestore(st);
     if (ok) applyExtra(st.extra);
-    if (ok && "scanlines" in st.config) { document.getElementById("chk-scanlines").checked = st.config.scanlines; emu.vdg.present(); }
+    if (ok && st.config) {
+      if ("scanlines" in st.config) document.getElementById("chk-scanlines").checked = st.config.scanlines;
+      if (st.config.oskMode && window.setOskModeCanonical) window.setOskModeCanonical(st.config.oskMode, !!st.config.oskOpen, st.config.gameLeft);
+      emu.vdg.present();
+    }
     return ok;
   };
   const SUB = ["portA", "portB", "portC", "ctrl", "kanaActive", "katakanaMode", "irqVec", "irqPending", "tapeReadMode", "tapeWriteMode", "tapeWriteNextByte", "asked", "waiting", "gap"];
@@ -6675,7 +7121,7 @@ const emu = new PC6001();
     const b = e.target.closest && e.target.closest("#mini-kb button");
     if (replay || d || !b || b.textContent.trim() !== "SPACE" || e.button !== 0) return;
     // The small Space key of the Extra layouts is for games: it presses at once, with no drag gesture.
-    if (/extra/.test(b.closest("#mini-kb").dataset.oskMode || "")) return;
+    if (/^(extra|game)/.test(b.closest("#mini-kb").dataset.oskMode || "")) return;
     // The middle 2u of the 6u bar, around the legend, presses at once; only the outer parts can drag.
     const box = b.getBoundingClientRect();
     if (Math.abs(e.clientX - (box.left + box.width / 2)) <= box.width / 6) return;
@@ -6874,7 +7320,7 @@ const emu = new PC6001();
 /* Colorburst control: live only for NTSC display modes. */
 (function() {
   const sel = document.getElementById("sel-burst");
-  const sync = () => { sel.disabled = !/^(ntsc|comp)/.test(emu.vdg.dispMode) || !!emu.vdg.isPal; };
+  const sync = () => { sel.disabled = !/^(ntsc|comp|s-video)/.test(emu.vdg.dispMode) || !!emu.vdg.isPal; };
   sel.onchange = () => { emu.vdg.burst = sel.value; for (let l = 0; l < emu.vdg.H; l++) emu.vdg.renderScanline(l); emu.vdg.present(); };
   sync(); setInterval(sync, 250);
   // Shared with the drag-and-drop and keyboard code in other blocks.
@@ -7784,9 +8230,89 @@ window.makeFskDecoder = function(rate, baud, push) {
 /* Low-resolution fallback is reconsidered on size, pause or focus changes. */
 (function () {
   const reset = () => { emu.slowFor = 0; if (window.lowResCanvas) { window.lowResCanvas = false; emu.vdg.present(); } };
-  for (const t of ["resize", "focus", "blur", "orientationchange"]) window.addEventListener(t, (e) => { if (e.isTrusted) reset(); });
+  window.addEventListener("resize", (e) => { if (e.isTrusted) reset(); });
+  for (const t of ["focus", "blur", "orientationchange", "pageshow"]) window.addEventListener(t, reset);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) reset(); });
+  const crt = document.getElementById("crt");
+  if (crt) crt.addEventListener("focus", reset);
   const set = window.setPaused;
   if (set) window.setPaused = (...a) => { reset(); return set(...a); };
+})();
+
+/* Screen scale selector: requested scale persists even when the current viewport forces a smaller fit. */
+(function () {
+  const bar = document.getElementById("toolbar"), vp = document.getElementById("viewport"), crt = document.getElementById("crt");
+  if (!bar || !vp || !crt) return;
+  const label = document.createElement("label");
+  label.id = "lbl-screen-scale";
+  label.textContent = "Scale ";
+  const sel = document.createElement("select");
+  sel.id = "screen-scale";
+  for (const v of ["auto", "1", "2", "3", "4", "5", "6", "7", "8"]) {
+    const o = document.createElement("option");
+    o.value = v;
+    o.textContent = v === "auto" ? "(auto)" : v + "x";
+    sel.append(o);
+  }
+  label.append(sel);
+  const first = bar.querySelector("select");
+  (first || bar.firstChild)?.before(label);
+
+  let requested = "auto";
+  const syncScaleTip = () => {
+    const tip = `Screen Scale\nURL parameter: scale=${requested}`;
+    sel.title = tip;
+    label.title = tip;
+  };
+  syncScaleTip();
+
+  window.getRequestedScreenScale = () => requested;
+  window.resolveScaleParam = (raw) => {
+    const s = String(raw || "").trim().toLowerCase();
+    if (s === "auto" || s === "(auto)") return "auto";
+    const m = s.match(/^([1-8])x?$/);
+    return m ? m[1] : null;
+  };
+  window.syncScaleAndScanlinesUi = ({ fit, actual, requested: req, scanFits }) => {
+    for (const o of sel.options) {
+      if (o.value === "auto") continue;
+      const n = +o.value;
+      o.disabled = false;
+      o.style.color = n > fit ? "#777" : "";
+    }
+    if (sel.value !== req) sel.value = req;
+    crt.dataset.requestedScale = req;
+    crt.dataset.actualScale = String(actual);
+    const scan = document.getElementById("chk-scanlines");
+    const scanLbl = document.getElementById("lbl-scanlines") || scan?.parentElement;
+    if (scan) {
+      scan.disabled = false;
+      if (scanLbl) {
+        scanLbl.style.opacity = scanFits ? "1" : "0.5";
+        const baseUrlTip = "URL parameter: scanlines=1 or 0";
+        scanLbl.title = scanFits ? baseUrlTip : `Scanlines temporarily ignored: insufficient vertical space at this scale.\n${baseUrlTip}`;
+        scan.title = scanLbl.title;
+      }
+    }
+    syncScaleTip();
+  };
+
+  sel.addEventListener("change", () => {
+    requested = window.resolveScaleParam(sel.value) || "auto";
+    sel.value = requested;
+    syncScaleTip();
+    emu.vdg.present();
+  });
+
+  const recalc = () => emu.vdg.present();
+  window.addEventListener("resize", recalc);
+  window.addEventListener("orientationchange", recalc);
+  document.addEventListener("fullscreenchange", () => setTimeout(recalc, 30));
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(recalc).observe(bar);
+    new ResizeObserver(recalc).observe(vp);
+  }
+  recalc();
 })();
 
 /* URL parameters, from the query and then the fragment (which wins). */
@@ -7797,13 +8323,13 @@ window.makeFskDecoder = function(rate, baud, push) {
   const list = [], notes = new Map();
   const annotate = (t) => { const n = notes.get(t); if (n && !t.title.includes(n)) t.title = (t.title ? t.title + "\n" : "") + n; };
   document.addEventListener("pointerover", (e) => { for (let t = e.target; t && t !== document; t = t.parentElement) annotate(t); }, true);
-  const add = (name, id, help, run) => {
+  const add = (name, id, help, run, opts = {}) => {
     list.push([name, run]);
-    const el = $(id), note = `URL parameter: ${name}=${help}`;
-    if (!el) return;
+    const el = $(id);
+    if (!el || opts.noStaticNote) return;
+    const note = `URL parameter: ${name}=${help}`;
     const twins = { "btn-fs": "t-top-fs", "btn-touch": "t-top-ui", "btn-osk-top": "t-top-kbd", "btn-pause-top": "t-top-pause", "btn-audio-top": "t-top-audio" };
     const targets = [el, el.closest(".row, label"), $(twins[id])];
-    // Hidden file inputs are hovered through their button.
     if (id === "f-load-setup") targets.push($("btn-load-setup"));
     for (const t of targets) if (t) notes.set(t, note);
     for (const t of targets) if (t) annotate(t);
@@ -7816,12 +8342,12 @@ window.makeFskDecoder = function(rate, baud, push) {
     $(id).files = dt.files;
     await fire($(id)); await sleep(300);
   });
-  const value = (name, id) => {
+  const value = (name, id, opts = {}) => {
     const el = $(id);
     if (!el) return;
-    add(name, id, el.options ? [...el.options].map((o) => o.value).join(" | ") : "text", async (v) => { el.value = v; await fire(el); });
+    add(name, id, el.options ? [...el.options].map((o) => o.value).join(" | ") : "text", async (v) => { el.value = v; await fire(el); }, opts);
   };
-  const check = (name, id) => add(name, id, "1 or 0", async (v) => { const el = $(id); if (el && el.checked !== yes(v)) el.click(); });
+  const check = (name, id, opts = {}) => add(name, id, "1 or 0", async (v) => { const el = $(id); if (el && el.checked !== yes(v)) el.click(); }, opts);
   const toggle = (name, id, isOn) => add(name, id, "1 or 0", async (v) => { const el = $(id); if (el && !el.disabled && isOn() !== yes(v)) el.click(); });
 
   file("setup", "f-load-setup"); value("model", "f-kbd");
@@ -7829,7 +8355,18 @@ window.makeFskDecoder = function(rate, baud, push) {
   value("ram", "f-ram"); file("state", "f-initstate"); value("pages", "f-pages");
   check("autostart", "chk-autostart"); value("autostarttext", "f-autostart");
 
-  value("display", "sel-disp"); check("scanlines", "chk-scanlines"); value("colorburst", "sel-burst"); value("filter", "sel-filter");
+  add("scale", "screen-scale", "auto | 1..8", async (v) => {
+    const norm = window.resolveScaleParam ? window.resolveScaleParam(v) : null;
+    const el = $("screen-scale");
+    if (el && norm) { el.value = norm; await fire(el); }
+  }, { noStaticNote: true });
+  add("display", "sel-disp", "current", async (v) => {
+    const mapped = window.resolveDisplayParam ? window.resolveDisplayParam(v) : null;
+    const el = $("sel-disp");
+    if (el && mapped) { el.value = mapped; await fire(el); }
+  }, { noStaticNote: true });
+  check("scanlines", "chk-scanlines", { noStaticNote: true });
+  value("colorburst", "sel-burst"); value("filter", "sel-filter");
   check("fasttape", "chk-fast");
   toggle("mute", "btn-audio-top", () => !!emu.muted);
   toggle("fullscreen", "btn-fs", () => !!document.fullscreenElement);
@@ -7857,4 +8394,7 @@ window.makeFskDecoder = function(rate, baud, push) {
     if (all.has("power") && yes(all.get("power")) && !$("btn-boot").disabled) $("btn-boot").click();
   })();
 })();
+
+// NO MORE SCRIPT NODES OR OTHER DOM NODES AFTER THIS ONE!!!!
+// PRISTINE_HTML mandates this.
 </script></div></body></html>
