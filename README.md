@@ -1,6 +1,8 @@
 # pc6001js
 PC6001JS Emulator: Run PC-6001 software in the browser, locally
 
+Includes romaji-to-kana conversion based on https://github.com/f-fix/r2h - please refer to that site for details of the conversion.
+
 ## Data URI versions
 
 PC6001JS Emulator
