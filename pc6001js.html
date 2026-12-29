@@ -3248,10 +3248,34 @@ window.R2H = (function() {
     const kbLed = document.getElementById("kb-kana-led");
     const kanaBtn = document.getElementById("btn-kana-led");
     const pend = window.getR2hPending ? window.getR2hPending() : "";
-    const capText = (emu.sub.layout === "us")
+    const baseCapText = (emu.sub.layout === "us")
       ? "ALT CHAR"
-      : (emu.sub.r2hSelected ? ((emu.sub.kanaActive && pend) ? pend : "R›ｶﾅ") : (emu.sub.kanaActive && emu.sub.katakanaMode ? "カナ" : "かな"));
-    if (lbl) lbl.textContent = capText;
+      : (emu.sub.r2hSelected ? "R›ｶﾅ" : (emu.sub.kanaActive && emu.sub.katakanaMode ? "カナ" : "かな"));
+    if (lbl) {
+      let baseSp = document.getElementById("lbl-kana-base");
+      let ovl = document.getElementById("kana-r2h-ovl-top");
+      if (!baseSp || !ovl) {
+        lbl.textContent = "";
+        lbl.style.cssText = "position:relative;display:inline-flex;align-items:center;justify-content:center;width:56px;min-width:56px;max-width:56px;overflow:hidden;white-space:nowrap;vertical-align:middle";
+        baseSp = document.createElement("span");
+        baseSp.id = "lbl-kana-base";
+        ovl = document.createElement("span");
+        ovl.id = "kana-r2h-ovl-top";
+        ovl.style.cssText = "position:absolute;inset:0;display:none;align-items:center;justify-content:flex-end;overflow:hidden;white-space:nowrap;background:#2b2b2b;color:#ffe08a;padding:0 2px";
+        const ovlInner = document.createElement("span");
+        ovlInner.style.cssText = "flex:0 0 auto";
+        ovl.appendChild(ovlInner);
+        lbl.append(baseSp, ovl);
+      }
+      if (baseSp.textContent !== baseCapText) baseSp.textContent = baseCapText;
+      const showPend = !!(emu.sub.layout === "jp" && emu.sub.r2hSelected && emu.sub.kanaActive && pend);
+      if (showPend) {
+        if (ovl.firstChild.textContent !== pend) ovl.firstChild.textContent = pend;
+        if (ovl.style.display !== "flex") ovl.style.display = "flex";
+      } else {
+        if (ovl.style.display !== "none") ovl.style.display = "none";
+      }
+    }
     const on = !!emu.sub.kanaActive;
     if (kana) {
       kana.style.background = on ? "#f33" : "#311";
@@ -4997,15 +5021,37 @@ window.R2H = (function() {
   function syncSubHeld() {
     emu.sub.held = physHeldMask | oskHeldMask | (effShift() ? 0x01 : 0);
   }
+  const ARROW_KEYS = new Set(["↑", "↓", "←", "→", "↖", "↗", "↙", "↘"]);
+  const activeArrowPtrs = new Map();
+  function cancelHeldFloorBits(isOsk, mask) {
+    for (const b of [0x80, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01]) {
+      if (!(mask & b)) continue;
+      const key = (isOsk ? "o:" : "p:") + b;
+      if (heldFloorTimers.has(key)) { clearTimeout(heldFloorTimers.get(key)); heldFloorTimers.delete(key); }
+    }
+  }
+  function activeArrowMaskExcluding(excludePtrId) {
+    let m = 0;
+    for (const [pid, ent] of activeArrowPtrs.entries()) {
+      if (pid !== excludePtrId && ent.btn) m |= (ent.btn._oskBit || 0);
+    }
+    return m;
+  }
   function releaseHeldBitWithFloor(isOsk, bit) {
-    const key = (isOsk ? "o:" : "p:") + bit;
-    if (heldFloorTimers.has(key)) clearTimeout(heldFloorTimers.get(key));
-    heldFloorTimers.set(key, setTimeout(() => {
-      heldFloorTimers.delete(key);
-      if (isOsk) oskHeldMask &= ~bit;
-      else physHeldMask &= ~bit;
-      syncSubHeld();
-    }, 65));
+    for (const single of [0x80, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01]) {
+      if (!(bit & single)) continue;
+      const key = (isOsk ? "o:" : "p:") + single;
+      if (heldFloorTimers.has(key)) clearTimeout(heldFloorTimers.get(key));
+      heldFloorTimers.set(key, setTimeout(() => {
+        heldFloorTimers.delete(key);
+        if (isOsk) {
+          if (!(activeArrowMaskExcluding(null) & single)) oskHeldMask &= ~single;
+        } else {
+          physHeldMask &= ~single;
+        }
+        syncSubHeld();
+      }, 65));
+    }
   }
   window.syncSubHeld = syncSubHeld;
 
@@ -5803,14 +5849,14 @@ window.R2H = (function() {
 
   function resolveKeyActionAndLegend(k1, k2) {
     if (k2 === "kana") {
-      const pend = window.getR2hPending ? window.getR2hPending() : "";
+      const pend = (emu.sub.layout === "jp" && emu.sub.r2hSelected && emu.sub.kanaActive && window.getR2hPending) ? window.getR2hPending() : "";
       const cap = (emu.sub.layout === "us")
         ? "ALT CHAR"
-        : (emu.sub.r2hSelected ? ((emu.sub.kanaActive && pend) ? pend : "R›ｶﾅ") : (emu.sub.katakanaMode ? "カナ" : "かな"));
+        : (emu.sub.r2hSelected ? "R›ｶﾅ" : (emu.sub.katakanaMode ? "カナ" : "かな"));
       const tip = (emu.sub.layout === "us")
         ? "Physical/OS key: F10 (ALT CHAR toggle)"
         : "Physical/OS key: F10 (long-press/right-click: Aa / かな / カナ / R›ｶﾅ)";
-      return { label: cap, type: "kana", tip };
+      return { label: cap, pending: pend, type: "kana", tip };
     }
     if (k2 === "mod" || typeof k2 === "number") {
       if (/^F[1-5]$/.test(k1)) {
@@ -5825,8 +5871,9 @@ window.R2H = (function() {
     const graph = effGraph();
     const jp = emu.sub.layout !== "us";
 
+    const implSh = (k2 === "implShift");
     const jpShiftOvr = (jp && shift) ? ({ "0": ")", "[": "{", "]": "}" }[k1] || "") : "";
-    const rawChar = (k1 === "¥") ? "\\" : (jpShiftOvr || (/^[A-Z]$/.test(k1) ? (shift ? k1 : k1.toLowerCase()) : (shift ? (k2 || k1) : k1)));
+    const rawChar = implSh ? k1 : ((k1 === "¥") ? "\\" : (jpShiftOvr || (/^[A-Z]$/.test(k1) ? (shift ? k1 : k1.toLowerCase()) : (shift ? (k2 || k1) : k1))));
     if (graph) {
       if (jp) {
         const gKey = (k1 === "" && k2 === "_") ? "_" : k1;
@@ -5847,7 +5894,7 @@ window.R2H = (function() {
       if (leg && jp) leg = leg.replace(/[\u3099\uFF9E]/, emu.sub.katakanaMode ? "\uFF9E" : "\u309B").replace(/[\u309A\uFF9F]/, emu.sub.katakanaMode ? "\uFF9F" : "\u309C");
       if (leg) return { label: leg, ascii: ac, tip: `Physical: ${k1} (${jp ? (emu.sub.katakanaMode ? "カナ" : "かな") : "ALT CHAR"}) → ${leg}` };
     }
-    const dispLabel = (/^[A-Z]$/.test(k1) ? (shift ? k1 : k1.toLowerCase()) : (shift ? (k2 || k1) : k1));
+    const dispLabel = implSh ? k1 : (/^[A-Z]$/.test(k1) ? (shift ? k1 : k1.toLowerCase()) : (shift ? (k2 || k1) : k1));
     const baseTip = (k1 === "¥") ? "Physical/OS key: \\ or ¥" : ((k1 === "^" || k1 === "@" || k1 === ":") ? `Physical/OS key: ${dispLabel}` : "");
     return { label: dispLabel, ascii: rawChar.charCodeAt(0), tip: baseTip };
   }
@@ -5928,7 +5975,14 @@ window.R2H = (function() {
           if (isR2hActive() && window.getR2hPending()) flushR2hToEmu();
           let code = info.ascii;
           if (effCtrl() && code >= 64 && code <= 122) code &= 0x1F;
-          emu.sub.enqueueKey(code);
+          if (k2 === "implShift") {
+            const prevHeld = emu.sub.held;
+            emu.sub.held = prevHeld | 0x01;
+            emu.sub.enqueueKey(code);
+            if (!isRepeat) setTimeout(() => { syncSubHeld(); }, 40);
+          } else {
+            emu.sub.enqueueKey(code);
+          }
         }
       }
       if (!isRepeat) consumeOneShotMods();
@@ -5953,7 +6007,7 @@ window.R2H = (function() {
   }
 
   function applyButtonAppearance(ref) {
-    const { btn, k1, k2, styleType, modName, spanEl, dotEl } = ref;
+    const { btn, k1, k2, styleType, modName, spanEl, dotEl, ovlEl, ovlInnerEl } = ref;
     const modState = getModDisplayState(modName);
     const info = resolveKeyActionAndLegend(k1, k2);
     if (info.tip) btn.title = info.tip;
@@ -5970,6 +6024,14 @@ window.R2H = (function() {
         spanEl.innerHTML = '<span style="display:flex;flex-direction:column;line-height:0.95;font-size:8px"><span>ALT</span><span>CHAR</span></span>';
       } else {
         spanEl.textContent = info.label;
+      }
+      if (ovlEl && ovlInnerEl) {
+        if (info.pending) {
+          if (ovlInnerEl.textContent !== info.pending) ovlInnerEl.textContent = info.pending;
+          if (ovlEl.style.display !== "flex") ovlEl.style.display = "flex";
+        } else {
+          if (ovlEl.style.display !== "none") ovlEl.style.display = "none";
+        }
       }
       dotEl.style.background = on ? "#f33" : "#311";
       dotEl.style.boxShadow = on ? "0 0 6px #f33" : "none";
@@ -6011,7 +6073,6 @@ window.R2H = (function() {
         for (const [k1, k2, st] of extraKeys()) { const b = makeButton(k1, k2, st, "4px 6px", "10px", "1"); b.dataset.extraReg = "1"; row.insertBefore(b, anchor); }
         oskBtnRefs = oskBtnRefs.filter((ref) => ref.btn.isConnected);
         if (window.arrangeOskPlate) window.arrangeOskPlate();
-        window.dispatchEvent(new Event("resize"));
       }
     }
     const pasteKey = document.getElementById("btn-paste-osk");
@@ -6042,10 +6103,11 @@ window.R2H = (function() {
   ];
 
   function getExtraRows() {
+    const jp = emu.sub.layout !== "us";
     return [
       [["ESC",0x1B,"dark"],["F1",0xF0,"fn"],["F2",0xF1,"fn"],["F3",0xF2,"fn"],["F4",0xF3,"fn"],["F5",0xF4,"fn"],["STOP",0x03,"dark"],["HOME/CLR",0x0C,"dark"],["DEL",0x08,"dark"]],
-      [["SHIFT","mod","dark"],["TAB",0x09,"dark"],["CTRL","mod","dark"],["GRAPH","mod","dark"],["PAGE",0x0B,"dark"]],
-      [["SPACE",0x20,"alpha"], ...extraKeys()]
+      [["SPACE",0x20,"alpha"],["SHIFT","mod","dark"],["TAB",0x09,"dark"],["CTRL","mod","dark"],["GRAPH","mod","dark"],["PAGE",0x0B,"dark"],[jp ? "かな" : "ALT CHAR","kana","orange"]],
+      extraKeys()
     ];
   }
 
@@ -6067,17 +6129,17 @@ window.R2H = (function() {
     const graphBtn = makeButton("GRAPH", "mod", "dark", padPx, fszPx, "1");
     graphBtn.dataset.x = "1"; graphBtn.dataset.y = "4"; graphBtn.dataset.w = "1"; graphBtn.dataset.full = "1,1";
 
-    const spaceBtn = makeButton("SPACE", 0x20, "alpha", padPx, fszPx, "1");
-    spaceBtn.dataset.x = "2"; spaceBtn.dataset.y = "4"; spaceBtn.dataset.w = "4"; spaceBtn.dataset.full = "2,4";
-
     const caretBtn = makeButton("^", "_", "alpha", padPx, fszPx, "1");
-    caretBtn.dataset.x = "6"; caretBtn.dataset.y = "4"; caretBtn.dataset.w = "1"; caretBtn.dataset.full = "6,1";
+    caretBtn.dataset.x = "2"; caretBtn.dataset.y = "4"; caretBtn.dataset.w = "1"; caretBtn.dataset.full = "2,1";
 
     const lbBtn = makeButton("[", "[", "alpha", padPx, fszPx, "1");
-    lbBtn.dataset.x = "7"; lbBtn.dataset.y = "4"; lbBtn.dataset.w = "1"; lbBtn.dataset.full = "7,1";
+    lbBtn.dataset.x = "3"; lbBtn.dataset.y = "4"; lbBtn.dataset.w = "1"; lbBtn.dataset.full = "3,1";
 
     const rbBtn = makeButton("]", "]", "alpha", padPx, fszPx, "1");
-    rbBtn.dataset.x = "8"; rbBtn.dataset.y = "4"; rbBtn.dataset.w = "1"; rbBtn.dataset.full = "8,1";
+    rbBtn.dataset.x = "4"; rbBtn.dataset.y = "4"; rbBtn.dataset.w = "1"; rbBtn.dataset.full = "4,1";
+
+    const spaceBtn = makeButton("SPACE", 0x20, "alpha", padPx, fszPx, "1");
+    spaceBtn.dataset.x = "5"; spaceBtn.dataset.y = "4"; spaceBtn.dataset.w = "4"; spaceBtn.dataset.full = "5,4";
 
     const slashBtn = makeButton("/", "?", "alpha", padPx, fszPx, "1");
     slashBtn.dataset.x = "9"; slashBtn.dataset.y = "4"; slashBtn.dataset.w = "1"; slashBtn.dataset.full = "9,1";
@@ -6089,7 +6151,7 @@ window.R2H = (function() {
     const rBtn = makeButton("→", 0x1C, "dark", padPx, fszPx, "1");
     rBtn.dataset.x = "12"; rBtn.dataset.y = "4"; rBtn.dataset.w = "1"; rBtn.dataset.full = "12,1";
 
-    const row4 = [fnBtn, graphBtn, spaceBtn, caretBtn, lbBtn, rbBtn, slashBtn, lBtn, dBtn, rBtn];
+    const row4 = [fnBtn, graphBtn, caretBtn, lbBtn, rbBtn, spaceBtn, slashBtn, lBtn, dBtn, rBtn];
     row4.forEach((b) => plate.appendChild(b));
     kb.appendChild(plate);
 
@@ -6212,6 +6274,8 @@ window.R2H = (function() {
     leftEl.dataset.ext = "r"; leftEl.style.clipPath = "polygon(0 0, 70% 0, 100% 50%, 70% 100%, 0 100%)";
     rightEl.dataset.ext = "l"; rightEl.style.clipPath = "polygon(30% 0, 100% 0, 100% 100%, 30% 100%, 0 50%)";
 
+    const tabEl = place(makeButton("TAB", 0x09, "dark", padPx, fszPx, "1"), 7, 1, 2, 1, "act");
+    const escEl = place(makeButton("ESC", 0x1B, "dark", padPx, fszPx, "1"), 9, 1, 1, 1, "act");
     const shEl = place(makeButton("SHIFT", "mod", "dark", padPx, fszPx, "1"), 7, 2, 3, 1, "act");
     const spEl = place(makeButton("SPACE", 0x20, "alpha", padPx, fszPx, "1"), 7, 3, 3, 1, "act");
 
@@ -6227,19 +6291,21 @@ window.R2H = (function() {
       leftEl.dataset.x = String(padX); leftEl.dataset.full = `${padX},1.42`;
       rightEl.dataset.x = String(padX + 1.58); rightEl.dataset.full = `${padX + 1.58},1.42`;
       downEl.dataset.x = String(padX + 1); downEl.dataset.full = `${padX + 1},1`;
+      tabEl.dataset.x = String(actX); tabEl.dataset.full = `${actX},2`;
+      escEl.dataset.x = String(actX + 2); escEl.dataset.full = `${actX + 2},1`;
       shEl.dataset.x = String(actX); shEl.dataset.full = `${actX},3`;
       spEl.dataset.x = String(actX); spEl.dataset.full = `${actX},3`;
       if (window.arrangeOskPlate) window.arrangeOskPlate();
     };
     updateGameSides();
   }
-  // The Extra layout's symbol row: what the emulated machine has that host keyboards lack on the same layer.
+  // The Extra layout's symbol row: 9 keys in both normal and shift states (12u total with Return/Paste/OS KB).
   function extraKeys() {
     const jp = emu.sub.layout !== "us";
     const list = effShift()
-      ? [["2", '"'], ["3", "#"], ["5", "%"], ["7", "'"], ["-", "="], [";", "+"], [":", "*"], [",", "<"], [".", ">"], ["", "_"], ["[", "{"], ["]", "}"]]
-      : [[jp ? "¥" : "\\", ""], ["^", ""], ["@", ""], [":", "*"], ["[", "{"], ["]", "}"]];
-    return [...list.map(([a, b]) => [a, b, "alpha"]), [jp ? "かな" : "ALT CHAR", "kana", "orange"]];
+      ? [["2", '"'], ["3", "#"], ["5", "%"], ["7", "'"], [":", "*"], ["[", "{"], ["]", "}"], [",", "<"], [".", ">"]]
+      : [[jp ? "¥" : "\\", ""], ["^", ""], ["@", ""], [":", "*"], ["[", "{"], ["]", "}"], ["=", "implShift"], ["+", "implShift"], ["_", "implShift"]];
+    return list.map(([a, b]) => [a, b, "alpha"]);
   }
 
   function makeButton(k1, k2, styleType, padPx, fszPx, flexGrow = "1") {
@@ -6251,15 +6317,26 @@ window.R2H = (function() {
     const minW = (k2 === "kana") ? "64px" : "22px";
     const fontFam = modName === "fn" ? "system-ui,sans-serif" : "monospace";
     const baseCss = `flex:${flexGrow};min-width:${minW};padding:${padPx};font:700 ${fszPx} ${fontFam};border:1px solid;border-radius:4px;cursor:pointer;touch-action:none;display:inline-flex;align-items:center;justify-content:center;gap:5px;line-height:1.05`;
-    const ref = { btn: b, k1, k2, styleType, modName, baseCss, spanEl: null, dotEl: null };
+    const ref = { btn: b, k1, k2, styleType, modName, baseCss, spanEl: null, dotEl: null, ovlEl: null, ovlInnerEl: null };
     if (k2 === "kana") {
+      const wrap = document.createElement("span");
+      wrap.style.cssText = "position:relative;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;max-width:100%;flex:0 1 auto";
       const sp = document.createElement("span");
+      const ovl = document.createElement("span");
+      ovl.dataset.r2hOvl = "1";
+      ovl.style.cssText = "position:absolute;inset:0;display:none;align-items:center;justify-content:flex-end;overflow:hidden;white-space:nowrap;background:#bc4229;color:#fff;padding:0 1px";
+      const ovlInner = document.createElement("span");
+      ovlInner.style.cssText = "flex:0 0 auto";
+      ovl.appendChild(ovlInner);
+      wrap.append(sp, ovl);
       const dot = document.createElement("i");
       dot.id = "kb-kana-led";
-      dot.style.cssText = "width:7px;height:7px;border-radius:50%;display:inline-block";
-      b.append(sp, dot);
+      dot.style.cssText = "width:7px;height:7px;border-radius:50%;display:inline-block;flex:none";
+      b.append(wrap, dot);
       ref.spanEl = sp;
       ref.dotEl = dot;
+      ref.ovlEl = ovl;
+      ref.ovlInnerEl = ovlInner;
     }
     oskBtnRefs.push(ref);
     applyButtonAppearance(ref);
@@ -6280,9 +6357,11 @@ window.R2H = (function() {
       // Real PC-6001 sub-CPU repeats held keys after 500ms every 50ms, EXCEPT KANA, PAGE, STOP, F1-F5, and modifiers.
       const isRepeatable = (k2 !== "kana") && (k1 !== "PAGE") && (k1 !== "STOP") && !/^F[1-5]$/.test(k1);
       const keyHoldId = b.dataset.oskKey;
+      const isArrow = ARROW_KEYS.has(keyHoldId);
+      b._oskBit = oskBit;
       const activePtrs = new Set();
       let repDelayTimer = null, repInterval = null;
-      const stopRepeat = (e) => {
+      const stopRepeat = (e, slideNextBit = -1) => {
         if (e && e.pointerId !== undefined) activePtrs.delete(e.pointerId);
         else activePtrs.clear();
         if (activePtrs.size === 0) {
@@ -6290,18 +6369,23 @@ window.R2H = (function() {
           if (repInterval) { clearInterval(repInterval); repInterval = null; }
           if (window._touchOskActive) window._touchOskActive.delete(keyHoldId);
         }
-        if (oskBit && (oskHeldMask & oskBit)) releaseHeldBitWithFloor(true, oskBit);
+        if (oskBit && activePtrs.size === 0) {
+          const stillActive = activeArrowMaskExcluding(e ? e.pointerId : null);
+          if (slideNextBit >= 0) {
+            if (window.clearOskKeyPulse) window.clearOskKeyPulse(keyHoldId);
+            oskHeldMask = (oskHeldMask & ~(oskBit & ~slideNextBit)) | stillActive;
+            syncSubHeld();
+          } else {
+            const relBits = oskBit & ~stillActive;
+            if (relBits) releaseHeldBitWithFloor(true, relBits);
+          }
+        }
         if (window.syncOskLiveHighlights) window.syncOskLiveHighlights();
       };
-      if (window._oskRepeatStoppers) window._oskRepeatStoppers.push((e) => { if (!e || activePtrs.has(e.pointerId)) stopRepeat(e); });
-      b.onpointerdown = (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (e.pointerId !== undefined) {
-          activePtrs.add(e.pointerId);
-          try { b.setPointerCapture(e.pointerId); } catch (_) {}
-        }
+      const startPress = (ptrId, viaDrag) => {
+        if (ptrId !== undefined) activePtrs.add(ptrId);
         if (oskBit) {
+          cancelHeldFloorBits(true, oskBit);
           oskHeldMask |= oskBit;
           syncSubHeld();
         }
@@ -6314,8 +6398,7 @@ window.R2H = (function() {
         if (isRepeatable) {
           if (repDelayTimer) clearTimeout(repDelayTimer);
           if (repInterval) clearInterval(repInterval);
-          // For SPACE, SPACE BAR DRAG already holds 450ms before entering hold mode, so 50ms gives 500ms total delay.
-          const initDelayMs = b.dataset.viaDrag ? 50 : 500;
+          const initDelayMs = viaDrag ? 50 : 500;
           repDelayTimer = setTimeout(() => {
             repDelayTimer = null;
             if (activePtrs.size === 0) return;
@@ -6327,9 +6410,27 @@ window.R2H = (function() {
           }, initDelayMs);
         }
       };
-      b.addEventListener("pointerup", stopRepeat);
-      b.addEventListener("pointercancel", stopRepeat);
-      b.addEventListener("lostpointercapture", stopRepeat);
+      b._arrowPress = (ptrId) => startPress(ptrId, false);
+      b._arrowRelease = (ptrId, nextBit) => stopRepeat({ pointerId: ptrId }, nextBit);
+      if (window._oskRepeatStoppers) window._oskRepeatStoppers.push((e) => { if (!e || activePtrs.has(e.pointerId)) stopRepeat(e); });
+      b.onpointerdown = (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isArrow) {
+          if (e.pointerId !== undefined) activeArrowPtrs.set(e.pointerId, { btn: b });
+          startPress(e.pointerId, !!b.dataset.viaDrag);
+          return;
+        }
+        if (e.pointerId !== undefined) {
+          try { b.setPointerCapture(e.pointerId); } catch (_) {}
+        }
+        startPress(e.pointerId, !!b.dataset.viaDrag);
+      };
+      if (!isArrow) {
+        b.addEventListener("pointerup", stopRepeat);
+        b.addEventListener("pointercancel", stopRepeat);
+        b.addEventListener("lostpointercapture", stopRepeat);
+      }
     }
     return b;
   }
@@ -6339,19 +6440,29 @@ window.R2H = (function() {
     const useCross = (/-large/.test(oskMode) || (vw >= 580 && vh >= 420));
     const wrap = document.createElement("div");
     wrap.style.cssText = "display:inline-grid;gap:2px;flex:0 0 auto;margin-left:6px;align-items:center;justify-items:center";
+    const mkHiddenDiag = (sym, codes) => {
+      const d = makeButton(sym, codes, "dark", padPx, fszPx, "0 0 auto");
+      d.dataset.hiddenDiag = "1";
+      d.setAttribute("aria-label", sym);
+      return d;
+    };
     if (useCross) {
       wrap.style.gridTemplateColumns = "repeat(3, auto)";
       wrap.style.gridTemplateRows = "repeat(3, auto)";
-      const sp1 = document.createElement("span"), sp2 = document.createElement("span"), sp3 = document.createElement("span"), sp4 = document.createElement("span"), sp5 = document.createElement("span");
-      wrap.append(sp1, makeButton("↑", 0x1E, "dark", padPx, fszPx, "0 0 auto"), sp2,
-                  makeButton("←", 0x1D, "dark", padPx, fszPx, "0 0 auto"), sp3, makeButton("→", 0x1C, "dark", padPx, fszPx, "0 0 auto"),
-                  sp4, makeButton("↓", 0x1F, "dark", padPx, fszPx, "0 0 auto"), sp5);
+      const sp3 = document.createElement("span");
+      wrap.append(
+        mkHiddenDiag("↖", [0x1E, 0x1D]), makeButton("↑", 0x1E, "dark", padPx, fszPx, "0 0 auto"), mkHiddenDiag("↗", [0x1E, 0x1C]),
+        makeButton("←", 0x1D, "dark", padPx, fszPx, "0 0 auto"), sp3, makeButton("→", 0x1C, "dark", padPx, fszPx, "0 0 auto"),
+        mkHiddenDiag("↙", [0x1F, 0x1D]), makeButton("↓", 0x1F, "dark", padPx, fszPx, "0 0 auto"), mkHiddenDiag("↘", [0x1F, 0x1C])
+      );
     } else {
       wrap.style.gridTemplateColumns = "repeat(3, auto)";
       wrap.style.gridTemplateRows = "repeat(2, auto)";
-      const sp1 = document.createElement("span"), sp2 = document.createElement("span");
-      wrap.append(sp1, makeButton("↑", 0x1E, "dark", padPx, fszPx, "0 0 auto"), sp2,
-                  makeButton("←", 0x1D, "dark", padPx, fszPx, "0 0 auto"), makeButton("↓", 0x1F, "dark", padPx, fszPx, "0 0 auto"), makeButton("→", 0x1C, "dark", padPx, fszPx, "0 0 auto"));
+      wrap.append(
+        mkHiddenDiag("↖", [0x1E, 0x1D]), makeButton("↑", 0x1E, "dark", padPx, fszPx, "0 0 auto"), mkHiddenDiag("↗", [0x1E, 0x1C]),
+        makeButton("←", 0x1D, "dark", padPx, fszPx, "0 0 auto"), makeButton("↓", 0x1F, "dark", padPx, fszPx, "0 0 auto"), makeButton("→", 0x1C, "dark", padPx, fszPx, "0 0 auto"),
+        mkHiddenDiag("↙", [0x1F, 0x1D]), mkHiddenDiag("↘", [0x1F, 0x1C])
+      );
     }
     return wrap;
   }
@@ -6415,7 +6526,30 @@ window.R2H = (function() {
     };
   };
 
+  window.addEventListener("pointermove", (e) => {
+    const entry = activeArrowPtrs.get(e.pointerId);
+    if (!entry) return;
+    const hit = document.elementFromPoint ? document.elementFromPoint(e.clientX, e.clientY) : null;
+    const rawBtn = hit && hit.closest ? hit.closest("#mini-kb button") : null;
+    const nextBtn = (rawBtn && ARROW_KEYS.has(rawBtn.dataset.oskKey)) ? rawBtn : null;
+    if (nextBtn === entry.btn) return;
+    const prevBtn = entry.btn;
+    entry.btn = nextBtn;
+    const nextBit = nextBtn ? (nextBtn._oskBit || 0) : 0;
+    if (prevBtn && prevBtn._arrowRelease) prevBtn._arrowRelease(e.pointerId, nextBit);
+    if (nextBtn && nextBtn._arrowPress) nextBtn._arrowPress(e.pointerId);
+  }, true);
+  const endArrowSlide = (e) => {
+    const entry = activeArrowPtrs.get(e.pointerId);
+    if (!entry) return;
+    activeArrowPtrs.delete(e.pointerId);
+    if (entry.btn && entry.btn._arrowRelease) entry.btn._arrowRelease(e.pointerId, -1);
+  };
+  window.addEventListener("pointerup", endArrowSlide, true);
+  window.addEventListener("pointercancel", endArrowSlide, true);
+
   window.stopAllTouchKeyRepeats = () => {
+    activeArrowPtrs.clear();
     if (window._oskRepeatStoppers) for (const fn of window._oskRepeatStoppers) fn();
     window._oskRepeatStoppers = [];
     if (window._touchOskActive) window._touchOskActive.clear();
@@ -6696,7 +6830,7 @@ window.R2H = (function() {
         for (const [k1, k2, st] of row) {
           const fg = (k1 === "SPACE") ? (isExtra ? "1" : "6") : ((!isExtra && (k1 === "RETURN" || k1 === "SHIFT")) ? "1.6" : "1");
           const key = makeButton(k1, k2, st, padPx, fszPx, fg);
-          if (isExtra && rIdx === 2 && k1 !== "SPACE") key.dataset.extraReg = "1";
+          if (isExtra && rIdx === 2) key.dataset.extraReg = "1";
           rDiv.appendChild(key);
         }
         if (isExtra && rIdx === 0) {
@@ -7042,7 +7176,8 @@ window.R2H = (function() {
     "#mini-kb button[data-cap=grey]{background:#877d66!important;color:#fff!important}" +
     "#mini-kb button[data-cap] *{color:#fff!important}" +
     "#mini-kb button[data-cap]{padding-left:1px!important;padding-right:1px!important;font-size:9px}" +
-    "#mini-kb button[data-cap]:active{filter:brightness(1.35)}";
+    "#mini-kb button[data-cap]:active{filter:brightness(1.35)}" +
+    "#mini-kb button[data-hidden-diag]{background:transparent!important;border-color:transparent!important;color:transparent!important;box-shadow:none!important;filter:none!important;opacity:0!important}";
   document.head.appendChild(st);
   const kb = document.getElementById("mini-kb");
   const paint = () => kb.querySelectorAll("button").forEach((b) => {
@@ -7187,7 +7322,7 @@ window.R2H = (function() {
     { y: 2, keys: (n) => [[0, 1.4], ...run(1.4, n - 2), [13.6, 1.9]] },
     { y: 3, keys: (n) => [[0, 1.6], ...run(1.6, n - 2), [13.9, 2.1]] },
     { y: 4, keys: (n) => [[0, 2], ...run(2, n - 2), [13.7, 1.9]] },
-    { y: 5.1, keys: () => [[3.1, 1], [4.5, 6.4], [17.05, 1, -3.1], [16.6, 1, -2.1], [17.65, 1, -2.1], [17.2, 1, -1.1]] }
+    { y: 5.1, keys: () => [[3.1, 1], [4.5, 6.4], [16.6, 0.525, -3.1], [17.125, 1, -3.1], [18.125, 0.525, -3.1], [16.6, 1, -2.1], [17.65, 1, -2.1], [16.6, 0.525, -1.1], [17.125, 1, -1.1], [18.125, 0.525, -1.1]] }
   ];
   const SHORT = { SHIFT: "\u21E7", CTRL: "\u2303", GRAPH: "GRAPH", RETURN: "\u23CE" }, LONG = { "\u21E7": "SHIFT", "\u2303": "CTRL", "\u25A6": "GRAPH", "\u23CE": "RETURN" };
   const fit = window.fitOskLabels = () => kb.querySelectorAll("button").forEach((b) => {
@@ -7241,8 +7376,12 @@ window.R2H = (function() {
             } else {
               const [x, w, dy = 0] = spec[r].keys(nonUtil.length)[ni++] || [0, 1];
               b.dataset.x = x; b.dataset.w = w; b.dataset.y = spec[r].y + dy;
-              const arrow = !b.dataset.alphaKey && { "\u2191": [17.05, 2], "\u2190": [16.6, 3], "\u2192": [17.65, 3], "\u2193": [17.2, 4] }[b.textContent.trim()];
-              if (arrow) { b.dataset.x = arrow[0]; b.dataset.w = 1; b.dataset.y = arrow[1]; }
+              const arrow = !b.dataset.alphaKey && {
+                "\u2196": [16.6, 2, 0.525], "\u2191": [17.125, 2, 1], "\u2197": [18.125, 2, 0.525],
+                "\u2190": [16.6, 3, 1], "\u2192": [17.65, 3, 1],
+                "\u2199": [16.6, 4, 0.525], "\u2193": [17.125, 4, 1], "\u2198": [18.125, 4, 0.525]
+              }[b.textContent.trim()];
+              if (arrow) { b.dataset.x = arrow[0]; b.dataset.w = arrow[2]; b.dataset.y = arrow[1]; }
             }
             plate.appendChild(b);
           });
@@ -7255,25 +7394,14 @@ window.R2H = (function() {
     const plate = kb.querySelector(".plate");
     if (!plate && /^extra/i.test(curOskMode)) {
       let u = Math.min(uTarget, (vpW - 24) / 12.0, (vpH * 0.66) / 3.5);
-      const widest = Math.max(...[...kb.children].map((row) => row.querySelectorAll("button").length));
-      u = Math.min(u, (vpW - 24) / Math.max(1, widest + 0.2));
-      const UNITS = { TAB: 1.4, CTRL: 1.6, "\u2303": 1.6 };
-      const need = Math.max(...[...kb.children].map((row) => [...row.querySelectorAll("button")].reduce((n, b) => {
-        if (b.dataset.oskUtil) return n + 1;
-        if (b.querySelector("#kb-kana-led")) return n + 2.0;
-        const t = b.textContent.trim();
-        return n + (UNITS[t] || UNITS[t[0]] || 1);
-      }, 0)));
-      if (need * u > vpW - 24 && (vpW - 24) / need >= 30) u = (vpW - 24) / need;
-      else if (need * u > vpW - 24) u = Math.min(u, 29.9);
       kb.querySelectorAll("[data-arrow-spacer]").forEach((s) => { s.style.width = (u - 3) + "px"; s.style.display = "inline-block"; });
       kb.querySelectorAll("button").forEach((b) => {
         const t = b.textContent.trim();
         const isKanaCap = !!b.querySelector("#kb-kana-led");
         const isUtil = !!b.dataset.oskUtil;
-        const w = isUtil ? 1 : (isKanaCap ? 2.0 : (/^F\d/.test(t) ? 1 : (UNITS[t] || UNITS[t[0]] || 1)));
+        const w = isUtil ? 1 : (isKanaCap ? 2.0 : 1);
         const set = (p, v) => b.style.setProperty(p, v, "important");
-        set("flex", "none"); set("width", (u < 30 ? 1 : w) * u - 3 + "px"); set("height", u - 3 + "px");
+        set("flex", "none"); set("width", w * u - 3 + "px"); set("height", u - 3 + "px");
         set("min-width", "0"); set("padding", "0 1px"); set("font-size", Math.max(8, Math.round(u * (isUtil ? 0.22 : (/^F\d+$/.test(t) ? 0.31 : (b.textContent.replace(/[●¹🔒]/g, "").length > 2 ? 0.25 : 0.40))))) + "px");
       });
       fit();
@@ -8218,6 +8346,7 @@ window.R2H = (function() {
   }
 
   window.syncOskLiveHighlights = syncOskLiveHighlights;
+  window.clearOskKeyPulse = (k) => { keyPulseUntil.delete(k); };
   let uiFrameCount = 0;
   window.onVideoFrameUi = () => {
     fill();
