@@ -109,6 +109,8 @@ body.tc-right #viewport:not(:fullscreen) #float-touch{right:48px}
 .card-scroll>*{flex:none}
 #btn-boot{flex:none}
 #busy{position:fixed;top:40%;left:50%;transform:translateX(-50%);z-index:99;background:#222c;color:#fff;border:1px solid #888;border-radius:8px;padding:10px 16px;font:600 14px system-ui;display:none}
+#mini-kb, #mini-kb button{touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+@media (hover:none){#mini-kb button:hover{filter:none}}
 </style>
 </head>
 <body>
@@ -296,15 +298,16 @@ IMPORT</button>
     <div class="row"><span>System BASIC ROM:</span><span class="row-ctrl"><input type="file" id="f-basic" accept=".rom,.ROM,.Rom,.bin,.BIN,.Bin,.60,.60a,.60A,.60b,.60B,.61"><button type="button" class="btn-eject-setup" id="ej-basic" title="Eject System BASIC ROM" disabled="">⏏</button><span class="warn" id="w-basic"></span></span><div id="meta-basic" style="width:100%;text-align:right;font:11px monospace;color:#e98">-- missing, required! --</div></div>
     <div class="row"><span>CGROM (Font):</span><span class="row-ctrl"><input type="file" id="f-cg" accept=".rom,.ROM,.Rom,.bin,.BIN,.Bin,.60,.60a,.60A,.60b,.60B,.61"><button type="button" class="btn-eject-setup" id="ej-cg" title="Eject CGROM" disabled="">⏏</button><span class="warn" id="w-cg"></span></span><div id="meta-cg" style="width:100%;text-align:right;font:11px monospace;color:#e98">-- missing, required! --</div></div>
     <div class="row" id="row-extbasic"><span>Extended BASIC ROM:</span><span class="row-ctrl"><input type="file" id="f-extbasic" accept=".rom,.ROM,.Rom,.bin,.BIN,.Bin,.60,.60a,.60A,.60b,.60B,.61"><button type="button" class="btn-eject-setup" id="ej-extbasic" title="Eject Extended BASIC ROM" disabled="">⏏</button><span class="warn" id="w-extbasic"></span></span><div id="meta-extbasic" style="width:100%;text-align:right;font:11px monospace;color:#cde">-- missing --</div></div>
-    <div class="row" id="row-cart"><span>Cartridge ROM:</span><span class="row-ctrl"><input type="file" id="f-cart" accept=".rom,.ROM,.Rom,.bin,.BIN,.Bin,.60,.60a,.60A,.60b,.60B,.61"><button type="button" class="btn-eject-setup" id="ej-cart" title="Eject Cartridge ROM" disabled="">⏏</button><span class="warn" id="w-cart"></span></span><div id="meta-cart" style="width:100%;text-align:right;font:11px monospace;color:#cde">-- missing --</div></div>
+    <div class="row" id="row-cart"><span>Cartridge ROM [0x4000]:</span><span class="row-ctrl"><input type="file" id="f-cart" accept=".rom,.ROM,.Rom,.bin,.BIN,.Bin,.60,.60a,.60A,.60b,.60B,.61,.ic,.IC,.Ic,.ic1,.IC1,.Ic1"><button type="button" class="btn-eject-setup" id="ej-cart" title="Eject Cartridge ROM" disabled="">⏏</button><span class="warn" id="w-cart"></span></span><div id="meta-cart" style="width:100%;text-align:right;font:11px monospace;color:#cde">-- missing --</div></div>
+    <div class="row" id="row-extrom"><span>Extension ROM (拡張ROM) [0x6000]:</span><span class="row-ctrl"><input type="file" id="f-extrom" accept=".rom,.ROM,.Rom,.bin,.BIN,.Bin,.60,.60a,.60A,.60b,.60B,.61,.ic,.IC,.Ic,.ic2,.IC2,.Ic2,.ext,.EXT,.Ext"><button type="button" class="btn-eject-setup" id="ej-extrom" title="Eject Extension ROM" disabled="">⏏</button><span class="warn" id="w-extrom"></span></span><div id="meta-extrom" style="width:100%;text-align:right;font:11px monospace;color:#9ab">-- missing --</div></div>
     <div class="row"><span>Cassette Tape:</span><span class="row-ctrl"><input type="file" id="f-tape" accept=".wav,.WAV,.Wav,.cas,.CAS,.Cas,.p6,.P6,.p6t,.P6t,.P6T"><button type="button" class="btn-eject-setup" id="ej-tape" title="Eject Cassette Tape" disabled="">⏏</button><span class="warn" id="w-tape"></span></span><div id="meta-tape" style="width:100%;text-align:right;font:11px monospace;color:#9ab">-- missing --</div></div>
     <div class="row"><span>Memory Map:</span>
       <select id="f-ram" style="max-width:340px">
         <option value="mode1">16KB (Unexpanded)</option>
-        <option value="mode2">32KB (PC-6006 16KB RAM+0-16KB ROM)</option>
+        <option value="mode2" selected="">32KB (PC-6006 16KB RAM+0-16KB ROM)</option>
         <option value="mode3">16KB Extended BASIC (PCS-6001R 8KB N60-拡張BASIC ROM+PC-6011)</option>
         <option value="mode4">32KB Extended BASIC (PC-6006 16KB RAM+PCS-6001R 8KB N60-拡張BASIC ROM+PC-6011)</option>
-        <option value="warrior" selected="">40KB (戦士のカートリッジ/Warrior's Cartridge 16KB RAM+8KB RAM+0-128KB ROM)</option>
+        <option value="warrior">40KB (戦士のカートリッジ/Warrior's Cartridge 16KB RAM+8KB RAM+0-128KB ROM)</option>
       </select>
     </div>
     <div class="row"><span>Initial State:</span><span class="row-ctrl"><input type="file" id="f-initstate" accept=".p6state,.json"><button type="button" class="btn-eject-setup" id="ej-initstate" title="Eject Initial State" disabled="">⏏</button><span class="warn" id="w-initstate"></span></span><div id="meta-initstate" style="width:100%;text-align:right;font:11px monospace;color:#9ab">-- missing --</div></div>
@@ -343,6 +346,7 @@ IMPORT</button>
         <option value="base">Base RAM (0xC000)</option>
         <option value="ext">Ext RAM (0x8000)</option>
         <option value="cart">Cartridge ROM (Full)</option>
+        <option value="extrom">Extension ROM (0x6000)</option>
         <option value="cram">Cartridge RAM (0x6000)</option>
       </select>
       <span>Goto:</span><input id="dbg-goto" size="5" value="0000" title="Hex address">
@@ -438,6 +442,7 @@ class MemoryMapper {
     this.openBus = new Uint8Array(0x2000).fill(0xFF);
     this.cartRom = null;
     this.extBasicRom = null;
+    this.extRom = null;
     this.mode = "mode2";
     this.vramSeq = 1;
     this.cartReg = 0;
@@ -465,11 +470,26 @@ class MemoryMapper {
     p.set(slice);
     return p;
   }
+  normalizedMode() {
+    return (this.mode === "16" || this.mode === "16k") ? "mode1"
+         : ((this.mode === "32" || this.mode === "32k") ? "mode2" : this.mode);
+  }
+  isExtRomActive() {
+    const m = this.normalizedMode();
+    if (m === "warrior") return false;
+    if (!this.extRom || this.extRom.length === 0) return false;
+    const is16k = (m === "mode1" || m === "mode3");
+    if (this.extRom.length > (is16k ? 0x6000 : 0x2000)) return false;
+    if (m === "mode3" || m === "mode4") {
+      return !!(this.extBasicRom && this.extBasicRom.length > 0 && this.extBasicRom.length <= 0x2000);
+    }
+    return !this.cartRom || this.cartRom.length <= 0x2000;
+  }
   updateMap() {
-    const m = (this.mode === "16" || this.mode === "16k") ? "mode1"
-            : ((this.mode === "32" || this.mode === "32k") ? "mode2" : this.mode);
+    const m = this.normalizedMode();
     const useExtBasic = (m === "mode3" || m === "mode4");
     const activeRom = useExtBasic ? this.extBasicRom : this.cartRom;
+    const extRomOn = this.isExtRomActive();
     this.readPages[0] = this.basicRom.subarray(0x0000, 0x2000);
     this.readPages[1] = this.basicRom.subarray(0x2000, 0x4000);
     this.writable[0] = 0; this.writable[1] = 0;
@@ -489,14 +509,19 @@ class MemoryMapper {
         this.readPages[2] = this.padPage(activeRom.subarray(0, Math.min(0x2000, activeRom.length)));
         this.readPages[3] = activeRom.length > 0x2000
           ? this.padPage(activeRom.subarray(0x2000, Math.min(0x4000, activeRom.length)))
-          : this.openBus;
+          : (extRomOn ? this.padPage(this.extRom.subarray(0, Math.min(0x2000, this.extRom.length))) : this.openBus);
         this.writable[2] = 0; this.writable[3] = 0;
       }
     } else {
       this.readPages[2] = this.openBus;
-      this.readPages[3] = (m === "warrior") ? this.cartRam : this.openBus;
-      this.writePages[3] = this.cartRam;
-      this.writable[2] = 0; this.writable[3] = (m === "warrior") ? 1 : 0;
+      if (m === "warrior") {
+        this.readPages[3] = this.cartRam;
+        this.writePages[3] = this.cartRam;
+        this.writable[2] = 0; this.writable[3] = 1;
+      } else {
+        this.readPages[3] = extRomOn ? this.padPage(this.extRom.subarray(0, Math.min(0x2000, this.extRom.length))) : this.openBus;
+        this.writable[2] = 0; this.writable[3] = 0;
+      }
     }
     const hasExtRam = (m === "mode2" || m === "mode4" || m === "warrior");
     if (hasExtRam) {
@@ -505,6 +530,12 @@ class MemoryMapper {
       this.readPages[5] = this.extRam.subarray(0x2000, 0x4000);
       this.writePages[5] = this.extRam.subarray(0x2000, 0x4000);
       this.writable[4] = 1; this.writable[5] = 1;
+    } else if (extRomOn && this.extRom.length > 0x2000) {
+      this.readPages[4] = this.padPage(this.extRom.subarray(0x2000, Math.min(0x4000, this.extRom.length)));
+      this.readPages[5] = this.extRom.length > 0x4000
+        ? this.padPage(this.extRom.subarray(0x4000, Math.min(0x6000, this.extRom.length)))
+        : this.openBus;
+      this.writable[4] = 0; this.writable[5] = 0;
     } else {
       this.readPages[4] = this.openBus;
       this.readPages[5] = this.openBus;
@@ -846,75 +877,81 @@ class VDG {
   present() {
     const vp = this.canvas.parentElement;
     const m = window.getViewportLayoutMetrics ? window.getViewportLayoutMetrics() : { availW: vp.clientWidth || 640, availH: vp.clientHeight || 432 };
-    const availW = Math.max(160, m.availW);
-    const availH = Math.max(100, m.availH);
-    const dpr = (window.devicePixelRatio > 0) ? window.devicePixelRatio : 1;
-    const baseH = this.H, baseW = Math.round(this.H * (4 / 3));
-    const rawFit = Math.floor(Math.min(availW / baseW, availH / baseH));
+    const availW = Math.max(160, m.availW), availH = Math.max(100, m.availH);
+    const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
     const requested = window.getRequestedScreenScale ? window.getRequestedScreenScale() : "auto";
-    let actual = 1, cssH, cssW;
-    if (rawFit >= 1) {
-      const want = requested === "auto" ? rawFit : (+requested || rawFit);
-      actual = Math.max(1, Math.min(want, rawFit));
-      cssH = baseH * actual;
-      cssW = baseW * actual;
-    } else {
-      actual = 0;
-      cssH = Math.max(100, Math.min(availH, Math.floor(availW * (3 / 4))));
-      cssW = Math.round(cssH * (4 / 3));
-    }
-
-    // Integer vertical scale in DEVICE pixels: each source row covers the same number of physical rows
-    const scaleY = Math.max(1, Math.floor((cssH * dpr) / this.H));
-    const targetH = this.H * scaleY;
-    const targetW = Math.round(targetH * (4 / 3));
-    const fitOneToOne = (cssH * dpr >= this.H);
-    const dispW = fitOneToOne ? (targetW / dpr) : cssW;
-    const dispH = fitOneToOne ? (targetH / dpr) : cssH;
-    const scanFits = targetH >= this.H * 2;
+    const [mode, sq] = requested.split("-");
+    // MC6847 pixel aspect: 6/7 on NTSC (6.136 MHz square-pixel clock over a 7.159 MHz dot clock); PAL assumes the same dot clock.
+    const par = sq ? 1 : (this.isPal ? 7.375 / 7.15909 : 6 / 7);
+    const baseW = this.W * par, fit = Math.min(availW / baseW, availH / this.H);
+    const rawFit = Math.floor(fit);
+    let cssH;
+    if (mode === "full") cssH = this.H * fit;
+    else if (mode === "auto") {
+      const k = Math.floor(Math.min(availW * dpr / baseW, availH * dpr / this.H)); // whole device pixels per row
+      cssH = k >= 1 ? this.H * k / dpr : this.H * fit;
+    } else cssH = this.H * Math.min(+mode, rawFit >= 1 ? rawFit : fit);
+    const devH = Math.max(1, Math.round(cssH * dpr)), devW = Math.max(1, Math.round(devH * baseW / this.H));
+    const dispW = devW / dpr, dispH = devH / dpr;
+    const actual = Math.floor(cssH / this.H);
+    const scanFits = devH >= this.H * 2;
     window._scanlinesFit = scanFits;
     const uiSig = `${rawFit}|${actual}|${requested}|${scanFits ? 1 : 0}`;
     if (uiSig !== this._lastScaleUiSig) {
       this._lastScaleUiSig = uiSig;
-      if (window.syncScaleAndScanlinesUi) window.syncScaleAndScanlinesUi({ fit: rawFit, actual, requested, scanFits, cssW: dispW, cssH: dispH, targetH });
+      if (window.syncScaleAndScanlinesUi) window.syncScaleAndScanlinesUi({ fit: rawFit, actual, requested, scanFits, cssW: dispW, cssH: dispH, targetH: devH });
     }
-
-    const small = !!(window.lowResCanvas && scaleY > 2);
-    if (small !== this._lastResSmall) {
-      this._lastResSmall = small;
-      window.showToast?.(small ? "Using SD canvas" : "Using HD canvas", 1800, { subtle: true });
-    }
-    const wStr = dispW + "px", hStr = dispH + "px", renStr = small ? "pixelated" : "";
-    if (this._lastCssW !== wStr) { this._lastCssW = wStr; this.canvas.style.width = wStr; }
-    if (this._lastCssH !== hStr) { this._lastCssH = hStr; this.canvas.style.height = hStr; }
-    if (this._lastImgRen !== renStr) { this._lastImgRen = renStr; this.canvas.style.imageRendering = renStr; }
-
-    const scanOk = !!(document.getElementById("chk-scanlines")?.checked && scanFits);
-    const pKey = `${this.mem.vramSeq}|${this.portB0}|${this.dispMode}|${this.filterMode}|${this.burst}|${this.isPal ? 1 : 0}|${targetW}x${targetH}|${small ? 1 : 0}|${scanOk ? 1 : 0}|${this.suppressSelectionOverlay ? 1 : 0}|${window._selActive ? 1 : 0}`;
+    const small = !!window.lowResCanvas;
+    if (small !== !!this._lastResSmall) window.showToast?.(small ? "Using SD canvas" : "Using HD canvas", 1800, { subtle: true });
+    this._lastResSmall = small;
+    const st = this.canvas.style, wStr = dispW + "px", hStr = dispH + "px", ren = devH >= this.H ? "pixelated" : "auto";
+    if (st.width !== wStr) st.width = wStr;
+    if (st.height !== hStr) st.height = hStr;
+    if (st.imageRendering !== ren) st.imageRendering = ren;
+    const tw = small ? this.W : devW;
+    const pKey = `${this.mem.vramSeq}|${this.portB0}|${this.dispMode}|${this.filterMode}|${this.burst}|${this.isPal ? 1 : 0}|${tw}|${this.suppressSelectionOverlay ? 1 : 0}|${window._selActive ? 1 : 0}|${window._selSeq || 0}`;
+    this.syncScanMask(devW, devH);
     if (pKey === this._lastPresentKey) { this._skippedPresent = true; return; }
     this._lastPresentKey = pKey;
     this._skippedPresent = false;
     this.octx.putImageData(this.img, 0, 0);
-
-    if (small) {
-      const h = this.H * (scanOk ? 2 : 1);
-      if (this.canvas.width !== this.W || this.canvas.height !== h) { this.canvas.width = this.W; this.canvas.height = h; }
-      this.ctx.imageSmoothingEnabled = false;
-      this.ctx.drawImage(this.off, 0, 0, this.W, h);
-      return;
+    if (this.canvas.width !== tw || this.canvas.height !== this.H) { this.canvas.width = tw; this.canvas.height = this.H; }
+    this.ctx.imageSmoothingEnabled = !small; // rows map 1:1, so this only smooths horizontally
+    this.ctx.drawImage(this.off, 0, 0, tw, this.H);
+  }
+  // Scanlines are a separate striped layer at device resolution, rebuilt only when its size changes.
+  syncScanMask(devW, devH) {
+    const c = this.canvas;
+    if (!c.parentElement) return;
+    let mask = this.scanMask;
+    const on = !!(document.getElementById("chk-scanlines")?.checked && devH >= this.H * 2);
+    if (!mask) {
+      if (!on) return;
+      mask = this.scanMask = document.createElement("canvas");
+      mask.id = "scan-mask";
+      mask.style.cssText = "position:absolute;pointer-events:none;image-rendering:pixelated";
+      c.after(mask);
+      new ResizeObserver(() => this.placeScanMask()).observe(c.parentElement);
     }
-    if (this.yBuf.width !== this.W || this.yBuf.height !== targetH) {
-      this.yBuf.width = this.W;
-      this.yBuf.height = targetH;
+    mask.hidden = !on;
+    if (!on) return;
+    if (mask.height !== devH) {
+      mask.width = 1; mask.height = devH;
+      const g = mask.getContext("2d"), row = devH / this.H;
+      g.fillStyle = "#000";
+      for (let y = 0; y < this.H; y++) {
+        const top = Math.round((y + 0.5) * row);
+        g.fillRect(0, top, 1, Math.round((y + 1) * row) - top);
+      }
     }
-    this.yCtx.imageSmoothingEnabled = false;
-    this.yCtx.drawImage(this.off, 0, 0, this.W, targetH);
-    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
-      this.canvas.width = targetW;
-      this.canvas.height = targetH;
+    this.placeScanMask();
+  }
+  placeScanMask() {
+    const c = this.canvas, mask = this.scanMask;
+    if (!mask || mask.hidden) return;
+    for (const [k, v] of [["left", c.offsetLeft], ["top", c.offsetTop], ["width", c.offsetWidth], ["height", c.offsetHeight]]) {
+      if (mask.style[k] !== v + "px") mask.style[k] = v + "px";
     }
-    this.ctx.imageSmoothingEnabled = true;
-    this.ctx.drawImage(this.yBuf, 0, 0, targetW, targetH);
   }
 }
 
@@ -1623,6 +1660,16 @@ class TapeDeck {
         const frames = Math.floor((end - (off + 8)) / (bytesPerSamp * ch));
         const out = new Float32Array(frames);
         let p = off + 8;
+        if (ch > 1) {
+          const read = (at) => (bps === 8 ? (dv.getUint8(at) - 128) / 128 : dv.getInt16(at, true) / 32768);
+          let best = 0, bestSum = -1;
+          for (let c = 0; c < ch; c++) {
+            let sum = 0;
+            for (let i = 0; i < frames; i += 7) sum += Math.abs(read(p + (i * ch + c) * bytesPerSamp));
+            if (sum > bestSum) { bestSum = sum; best = c; }
+          }
+          p += best * bytesPerSamp;
+        }
         for (let i = 0; i < frames; i++) {
           out[i] = (bps === 8) ? ((dv.getUint8(p) - 128) / 128) : (dv.getInt16(p, true) / 32768);
           p += bytesPerSamp * ch;
@@ -1667,86 +1714,106 @@ class TapeDeck {
   decodeAllBits() {
     this.bitQueue = [];
     this.readSegments = [];
-    const n = this.samples.length;
+    const x = this.samples, rate = this.rate, n = x.length;
     if (n < 100) { this.resetReadCursor(); return; }
-    const tone = new Uint8Array(n);
-    const thresh = this.rate / 3200;
-    let lastZC = 0, lastS = this.samples[0] >= 0 ? 1 : -1, peak = 0;
-    for (let i = 1; i < n; i++) {
-      const samp = this.samples[i];
-      const a = samp < 0 ? -samp : samp;
-      if (a > peak) peak = a;
-      const s = samp >= 0 ? 1 : -1;
-      if (s !== lastS) {
-        const dist = i - lastZC;
-        const val = peak < 0.02 ? 2 : (dist < thresh ? 1 : 0);
-        tone.fill(val, lastZC, i);
-        lastZC = i;
-        lastS = s;
-        peak = 0;
+    // Half-cycles: DC-blocked zero crossings with hysteresis that follows the signal level.
+    // Band-pass of a cassette input circuit (after cmt_filter.py, MSX Fig. 5-5-9), bilinear transform.
+    const C31 = 0.1e-6, R21 = 2700, R20 = 12000, C29 = 0.0015e-6, K = 2 * rate;
+    const A = C29 * C31 * R20 * R21 * K * K, B = (C29 * R20 + C29 * R21 + C31 * R21) * K, a0 = A + B + 1;
+    const g = (C31 * R21 * K) / a0, a1 = (2 - 2 * A) / a0, a2 = (A - B + 1) / a0;
+    const flt = new Float32Array(n);
+    let peak = 0;
+    for (let i = 0, x1 = x[0], x2 = x[0], y1 = 0, y2 = 0; i < n; i++) {
+      const y = g * (x[i] - x2) - a1 * y1 - a2 * y2;
+      x2 = x1; x1 = x[i]; y2 = y1; y1 = y;
+      flt[i] = y;
+      peak = Math.max(peak, Math.abs(y));
+    }
+    const floor = Math.max(0.004, peak * 0.03), decay = Math.exp(-1 / (rate * 0.01));
+    const halves = [];
+    let hp = 0, prevHp = 0, env = 0, side = 0, cross = 0, last = 0;
+    for (let i = 0; i < n; i++) {
+      hp = flt[i];
+      env = Math.max(Math.abs(hp), env * decay);
+      if ((prevHp < 0) !== (hp < 0)) cross = i - (hp === prevHp ? 0 : hp / (hp - prevHp));
+      prevHp = hp;
+      const th = Math.max(floor, env * 0.25);
+      const s = hp > th ? 1 : hp < -th ? -1 : side;
+      if (s !== side) {
+        if (side) halves.push({ at: last, len: cross - last });
+        last = cross; side = s;
       }
     }
-    tone.fill(2, lastZC, n);
-    const minPilot = Math.round(this.rate * 0.06);
-    const spb1200 = this.rate / 1200;
-    let i = 0, blkStart = 0;
-    while (i < n) {
-      while (i < n && tone[i] === 2) i++;
-      if (i >= n) break;
-      const sigStart = i;
-      while (i < n && tone[i] === 1) i++;
-      const dataStart = i;
-      let blockEnd = i, silRun = 0, markRun = 0;
-      while (blockEnd < n) {
-        if (tone[blockEnd] === 2) { silRun++; markRun = 0; if (silRun > minPilot) break; }
-        else if (tone[blockEnd] === 1) { markRun++; silRun = 0; if (markRun > minPilot) break; }
-        else { silRun = 0; markRun = 0; }
-        blockEnd++;
+    const short0 = rate / 4800;                     // one half-cycle of 2400 Hz
+    const good = (h) => h.len > short0 * 0.45 && h.len < short0 * 3.2;
+    // Group into signal runs; anything else (silence, dropouts) ends a run.
+    const runs = [];
+    let run = [];
+    for (const h of halves) {
+      if (good(h)) run.push(h);
+      else { if (run.length > 100) runs.push(run); run = []; }
+    }
+    if (run.length > 100) runs.push(run);
+    let prevEnd = 0;
+    for (const r of runs) {
+      // Tape speed: measure the short half-cycle from the leader, then keep tracking it.
+      const lead = r.slice(0, 200).map((h) => h.len).filter((l) => l < short0 * 1.5).sort((a, b) => a - b);
+      let h = lead.length > 20 ? lead[lead.length >> 1] : short0;
+      const hs = [];
+      const isLong = r.map((c) => { const long = c.len > h * 1.5; if (!long) h += (c.len - h) * 0.05; else h += (c.len / 2 - h) * 0.05; hs.push(h); return long; });
+      // At 600 baud even the shortest run of 1200 Hz half-cycles is four long.
+      const longRuns = [];
+      for (let i = 0, c = 0; i <= r.length; i++) {
+        if (isLong[i]) c++;
+        else { if (c >= 2) longRuns.push(c); c = 0; }
       }
-      if (silRun > minPilot) blockEnd -= silRun;
-      else if (markRun > minPilot) blockEnd -= markRun;
-      let minLow = Infinity, curLow = 0;
-      for (let k = dataStart; k < blockEnd; k++) {
-        if (tone[k] === 0) curLow++;
-        else { if (curLow >= 12 && curLow < minLow) minLow = curLow; curLow = 0; }
-      }
-      const baud = (!isFinite(minLow) || minLow < spb1200 * 1.45) ? 1200 : 600;
-      const spb = this.rate / baud;
-      const sampleCell = (center) => {
-        const r = Math.max(2, Math.floor(spb * 0.35));
-        const a = Math.max(0, Math.floor(center - r)), b = Math.min(n, Math.ceil(center + r));
-        let sum = 0;
-        for (let k = a; k < b; k++) sum += (tone[k] === 1 ? 1 : 0);
-        return sum * 2 >= (b - a) ? 1 : 0;
+      longRuns.sort((a, b) => a - b);
+      const baud = longRuns.length && longRuns[longRuns.length >> 4] >= 3 ? 600 : 1200;
+      const cells = baud === 600 ? 8 : 4;
+      let bitLen = cells * h;
+      let idx = 0;
+      // 1 (2400 Hz) or 0 (1200 Hz), by which fills more of the middle of the cell.
+      const cell = (t0) => {
+        const a = t0 + bitLen * 0.15, b = t0 + bitLen * 0.85;
+        while (idx < r.length - 1 && r[idx].at + r[idx].len <= a) idx++;
+        let one = 0, zero = 0;
+        for (let k = idx; k < r.length && r[k].at < b; k++) {
+          const w = Math.min(b, r[k].at + r[k].len) - Math.max(a, r[k].at);
+          if (w > 0) { if (isLong[k]) zero += w; else one += w; }
+        }
+        return one >= zero ? 1 : 0;
       };
-      const startByte = this.bitQueue.length;
-      let j = dataStart, seenMark = true;
-      while (j + Math.round(spb * 10) <= blockEnd) {
-        if (tone[j] === 1) { seenMark = true; j++; continue; }
-        if (seenMark && tone[j] === 0) {
-          if (sampleCell(j + spb * 0.5) === 0) {
-            let byte = 0;
-            for (let bit = 0; bit < 8; bit++) byte |= (sampleCell(j + spb * (1.5 + bit)) << bit);
+      let seg = null, marks = 0, i = 0, markStart = r[0].at;
+      const end = r[r.length - 1].at + r[r.length - 1].len;
+      const close = (at) => {
+        if (!seg) return;
+        seg.endSample = Math.round(at); seg.endByte = this.bitQueue.length; this.readSegments.push(seg); prevEnd = seg.endSample; seg = null;
+      };
+      while (i < r.length) {
+        if (!isLong[i]) { if (!marks) markStart = r[i].at; marks++; i++; continue; }
+        const t0 = r[i].at;
+        bitLen = cells * hs[i]; // follow the tape speed byte by byte
+        // A byte starts after some mark tone, and its start bit must really be a space.
+        if (marks >= 6 && t0 + bitLen * 9 <= end + bitLen * 0.3 && cell(t0) === 0) {
+          // A long stretch of mark tone is a new leader, so a new block.
+          if (seg && marks * h > rate * 0.2) close(markStart);
+          let byte = 0;
+          for (let b = 0; b < 8; b++) byte |= cell(t0 + bitLen * (b + 1)) << b;
+          if (cell(t0 + bitLen * 9) === 1) {
+            if (!seg) {
+              const gapMs = Math.round(((t0 - prevEnd) / rate) * 1000);
+              seg = { id: this.readSegments.length + 1, name: "", baud, gapMs, silenceMs: 0, pilotMs: gapMs, startSample: prevEnd, dataStartSample: Math.round(t0), startByte: this.bitQueue.length };
+            }
             this.bitQueue.push(byte);
-            j = Math.floor(j + spb * 9.5);
-            while (j < blockEnd && tone[j] === 0) j++;
+            const stop = t0 + bitLen * 9.4;
+            while (i < r.length && r[i].at < stop) i++;
+            marks = 1; markStart = stop;
             continue;
           }
         }
-        j++;
+        marks = 0; i++;
       }
-      if (this.bitQueue.length > startByte) {
-        const gapMs = Math.round(((dataStart - blkStart) / this.rate) * 1000);
-        this.readSegments.push({
-          id: this.readSegments.length + 1, name: "", baud,
-          silenceMs: Math.round(((sigStart - blkStart) / this.rate) * 1000),
-          pilotMs: Math.round(((dataStart - sigStart) / this.rate) * 1000),
-          gapMs, startSample: blkStart, dataStartSample: dataStart, endSample: blockEnd,
-          startByte, endByte: this.bitQueue.length
-        });
-        blkStart = blockEnd;
-      }
-      i = Math.max(i + 1, blockEnd);
+      close(end);
     }
     this.resetReadCursor();
   }
@@ -1939,6 +2006,7 @@ class TapeDeck {
     emitBit(1); emitBit(1); emitBit(1);
   }
   startSaveBlock() {
+    window.stopTapeWind?.();
     if (this.curSaveBlock && this.curSaveBlock.bytes.length === 0) return;
     this.curSaveBlock = { baud: this.saveBaud || 1200, bytes: [] };
     this.saveBlocks.push(this.curSaveBlock);
@@ -2289,41 +2357,60 @@ class PC6001 {
     this.audioCtx = new AC({ sampleRate: 44100, latencyHint: "interactive" });
     this.audioRing = new Float32Array(16384);
     this.rHead = 0; this.rTail = 0;
-    const node = this.audioCtx.createScriptProcessor(/android|iphone|ipad/i.test(navigator.userAgent) ? 2048 : 512, 0, 1);
-    const mobile = node.bufferSize === 2048;
-    let starved = true, pos = 0, cushion = 3072;
-    node.onaudioprocess = (e) => {
-      const out = e.outputBuffer.getChannelData(0);
-      if (mobile) {
-        const ring = this.audioRing, want = out.length + cushion;
-        let have = (this.rHead - this.rTail) & 16383;
-        if (have > want + 2940) { this.rTail = (this.rHead - want) & 16383; have = want; }
-        if (starved && have >= want) starved = false;
-        // Play up to 5% slower or faster to hold the queue near its target.
-        const step = 1 + Math.max(-0.05, Math.min(0.05, (have - want) / (8 * cushion)));
-        for (let i = 0; i < out.length; i++) {
-          if (starved || ((this.rHead - this.rTail) & 16383) < 2) {
-            if (!starved && this.running && !this.paused) cushion = Math.min(8192, cushion + 512);
-            starved = true; out[i] = 0; continue;
+    // Queue player, shared by the worklet and the fallback: grows its cushion on underrun, shrinks it when calm,
+    // and plays up to 5% fast or slow to stay on target.
+    function makePlayer() {
+      const q = new Float32Array(32768);
+      let head = 0, tail = 0, pos = 0, cushion = 1024, starved = true, calm = 0;
+      return {
+        push(chunk) { for (const v of chunk) { q[head] = v; head = (head + 1) & 32767; } },
+        pull(out) {
+          let have = (head - tail) & 32767;
+          const want = out.length + cushion;
+          if (have > want + 4096) { tail = (head - want) & 32767; have = want; }
+          if (starved && have >= want) starved = false;
+          const step = 1 + Math.max(-0.05, Math.min(0.05, (have - want) / (8 * want)));
+          for (let i = 0; i < out.length; i++) {
+            if (starved || ((head - tail) & 32767) < 2) {
+              if (!starved) { cushion = Math.min(8192, Math.round(cushion * 1.5)); calm = 0; starved = true; }
+              out[i] = 0; continue;
+            }
+            const a = q[tail], b = q[(tail + 1) & 32767];
+            out[i] = a + (b - a) * pos;
+            pos += step;
+            while (pos >= 1) { pos -= 1; tail = (tail + 1) & 32767; }
           }
-          const a = ring[this.rTail], b = ring[(this.rTail + 1) & 16383];
-          out[i] = a + (b - a) * pos;
-          pos += step;
-          while (pos >= 1) { pos -= 1; this.rTail = (this.rTail + 1) & 16383; }
+          calm += out.length;
+          if (calm > 441000) { calm = 0; cushion = Math.max(1024, cushion - 256); }
         }
-        return;
-      }
-      this.cushion = this.cushion || 1024;
-      const fill = (this.rHead - this.rTail) & 16383, max = out.length + this.cushion;
-      if (fill > max + 735) this.rTail = (this.rHead - max) & 16383;
-      else if (fill < out.length && this.running && !this.paused) this.cushion = Math.min(6144, this.cushion + 256);
-      for (let i = 0; i < out.length; i++) {
-        if (this.rTail !== this.rHead) {
-          out[i] = this.audioRing[this.rTail];
-          this.rTail = (this.rTail + 1) & 16383;
-        } else out[i] = 0;
-      }
+      };
+    }
+    const drain = () => {
+      const n = (this.rHead - this.rTail) & 16383, chunk = new Float32Array(n);
+      for (let i = 0; i < n; i++) chunk[i] = this.audioRing[(this.rTail + i) & 16383];
+      this.rTail = this.rHead;
+      return chunk;
     };
+    const player = makePlayer();
+    const node = this.audioCtx.createScriptProcessor(1024, 0, 1);
+    node.onaudioprocess = (e) => { player.push(drain()); player.pull(e.outputBuffer.getChannelData(0)); };
+    const ctx = this.audioCtx;
+    if (ctx.audioWorklet && window.AudioWorkletNode) {
+      const code = makePlayer.toString() + `
+registerProcessor("p6", class extends AudioWorkletProcessor {
+  constructor() { super(); this.p = makePlayer(); this.port.onmessage = (e) => this.p.push(e.data); }
+  process(i, o) { this.p.pull(o[0][0]); return true; }
+});`;
+      ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([code], { type: "text/javascript" })))
+        .catch(() => ctx.audioWorklet.addModule("data:text/javascript," + encodeURIComponent(code))).then(() => {
+        const w = new AudioWorkletNode(ctx, "p6", { numberOfInputs: 0, outputChannelCount: [1] });
+        node.onaudioprocess = null;
+        node.disconnect();
+        w.connect(ctx.destination);
+        this.audioNode = w;
+        setInterval(() => { const c = drain(); if (c.length) w.port.postMessage(c, [c.buffer]); }, 8);
+      }).catch((err) => { window.audioWorkletError = String(err); });
+    }
     node.connect(this.audioCtx.destination);
     this.audioNode = node;
   }
@@ -3149,15 +3236,34 @@ window.R2H = (function() {
     if (loadedRomBuffers.basic && loadedRomBuffers.basic.length > 0) hasBasic = true;
     if (loadedRomBuffers.cg && loadedRomBuffers.cg.length > 0) hasCG = true;
     if (loadedRomBuffers.extBasic && loadedRomBuffers.extBasic.length > 0) hasExtBasic = true;
+    if (!loadedRomBuffers.extRom && emu.mem.extRom) loadedRomBuffers.extRom = emu.mem.extRom;
     const m = document.getElementById("f-ram")?.value || "mode2";
+    const is16k = (m === "mode1" || m === "mode3" || m === "16" || m === "16k");
     const needsExtBasic = (m === "mode3" || m === "mode4");
     const ready = hasBasic && hasCG && (!needsExtBasic || hasExtBasic);
     const btnBoot = document.getElementById("btn-boot");
     if (btnBoot) btnBoot.disabled = !ready;
     const rowExt = document.getElementById("row-extbasic");
     const rowCart = document.getElementById("row-cart");
+    const rowExtRom = document.getElementById("row-extrom");
     if (rowExt) rowExt.style.opacity = needsExtBasic ? "1" : "0.45";
     if (rowCart) rowCart.style.opacity = needsExtBasic ? "0.45" : "1";
+    const cartLen = (loadedRomBuffers.cart ? loadedRomBuffers.cart.length : (emu.mem.cartRom ? emu.mem.cartRom.length : 0));
+    const extBasicLen = (loadedRomBuffers.extBasic ? loadedRomBuffers.extBasic.length : (emu.mem.extBasicRom ? emu.mem.extBasicRom.length : 0));
+    const extRomBuf = loadedRomBuffers.extRom || emu.mem.extRom || null;
+    const extRomLen = extRomBuf ? extRomBuf.length : 0;
+    const extRomEligible = (m !== "warrior") && (needsExtBasic ? (extBasicLen > 0 && extBasicLen <= 0x2000) : (cartLen <= 0x2000));
+    const extRomSizeOk = extRomLen === 0 || extRomLen <= (is16k ? 0x6000 : 0x2000);
+    const extRomActive = extRomEligible && extRomSizeOk;
+    if (rowExtRom) rowExtRom.style.opacity = extRomActive ? "1" : "0.45";
+    if (extRomBuf) {
+      if ((m === "mode2" || m === "mode4") && extRomLen > 0x2000) {
+        setWarn("w-extrom", `⚠ >8KB (max 8KB in 32KB mode; ${extRomLen}B)`);
+      } else {
+        setWarn("w-extrom", "");
+      }
+    }
+    updateRomMetaDisplay("extRom", extRomBuf, extRomActive);
     const hasInitSt = !!loadedInitialStateObj;
     const rowPages = document.getElementById("row-pages");
     const rowAuto = document.getElementById("row-autostart");
@@ -3169,11 +3275,13 @@ window.R2H = (function() {
     const ejC = document.getElementById("ej-cg");
     const ejEb = document.getElementById("ej-extbasic");
     const ejCt = document.getElementById("ej-cart");
+    const ejEr = document.getElementById("ej-extrom");
     const ejTp = document.getElementById("ej-tape");
     if (ejB) ejB.disabled = !(hasBasic || loadedRomBuffers.basic);
     if (ejC) ejC.disabled = !(hasCG || loadedRomBuffers.cg);
     if (ejEb) ejEb.disabled = !hasExtBasic;
     if (ejCt) ejCt.disabled = !(emu.mem.cartRom && emu.mem.cartRom.length > 0);
+    if (ejEr) ejEr.disabled = !(extRomLen > 0);
     if (ejTp) ejTp.disabled = !emu.tape.hasReadTape;
 
     for (const pid of ["btn-pwr-led", "t-top-power"]) {
@@ -3250,7 +3358,7 @@ window.R2H = (function() {
     const pend = window.getR2hPending ? window.getR2hPending() : "";
     const baseCapText = (emu.sub.layout === "us")
       ? "ALT CHAR"
-      : (emu.sub.r2hSelected ? "R›ｶﾅ" : (emu.sub.kanaActive && emu.sub.katakanaMode ? "カナ" : "かな"));
+      : (emu.sub.r2hSelected ? "R›" + (((!!(window.oskMods?.shift) || !!window.physShift) !== !!emu.caps) !== !!emu.sub.kanaSwap ? "カナ" : "かな") : (emu.sub.kanaActive && emu.sub.katakanaMode ? "カナ" : "かな"));
     if (lbl) {
       let baseSp = document.getElementById("lbl-kana-base");
       let ovl = document.getElementById("kana-r2h-ovl-top");
@@ -3334,11 +3442,12 @@ window.R2H = (function() {
     cart: {
       "26A33482": { name: "EXBASIC.ROM", size: 8192 },
       "0B5F4ED8": { name: "BELUGA.ROM", size: 131072 }
-    }
+    },
+    extRom: {}
   };
-  const loadedRomBuffers = { basic: null, cg: null, extBasic: null, cart: null };
+  const loadedRomBuffers = { basic: null, cg: null, extBasic: null, cart: null, extRom: null };
   let hasExtBasic = false;
-  function updateRomMetaDisplay(kind, u8) {
+  function updateRomMetaDisplay(kind, u8, isActive = true) {
     const el = document.getElementById("meta-" + String(kind).toLowerCase());
     if (!el) return;
     if (!u8 || !u8.length) {
@@ -3351,8 +3460,9 @@ window.R2H = (function() {
     const crc = calcCrc32Hex(u8);
     const entry = KNOWN_ROMS[kind] && KNOWN_ROMS[kind][crc];
     const canon = (entry && entry.size === u8.length) ? entry.name : null;
-    el.textContent = `${u8.length.toLocaleString()} bytes | CRC32: ${crc}${canon ? " | " + canon : ""}`;
-    el.style.color = canon ? "#6f8" : "#cde";
+    const suffix = (isActive === false) ? " | inactive" : "";
+    el.textContent = `${u8.length.toLocaleString()} bytes | CRC32: ${crc}${canon ? " | " + canon : ""}${suffix}`;
+    el.style.color = (isActive === false) ? "#9ab" : (canon ? "#6f8" : "#cde");
   }
   function u8ToB64(u8) {
     let bin = "";
@@ -3449,6 +3559,8 @@ window.R2H = (function() {
     refreshPagesOptionsForMode(m);
     if (!loadedRomBuffers.extBasic && emu.mem.extBasicRom) loadedRomBuffers.extBasic = emu.mem.extBasicRom;
     if (!loadedRomBuffers.cart && emu.mem.cartRom) loadedRomBuffers.cart = emu.mem.cartRom;
+    if (!loadedRomBuffers.extRom && emu.mem.extRom) loadedRomBuffers.extRom = emu.mem.extRom;
+    if (!emu.running) { emu.mem.mode = m || "mode2"; emu.mem.updateMap(); }
     updateRomMetaDisplay("extBasic", loadedRomBuffers.extBasic);
     updateRomMetaDisplay("cart", loadedRomBuffers.cart);
     if (typeof syncSetupState === "function") syncSetupState();
@@ -3508,7 +3620,7 @@ window.R2H = (function() {
   };
 
   // Binary fields in .p6setup / .p6state: plain base64, or "gz:" + base64 of gzip data.
-  const BIN_KEYS = new Set(["basic","cg","extBasic","cart","b64","basicRom","cgRom","cartRom","baseRam","extRam","cartRam","readRawBytes"]);
+  const BIN_KEYS = new Set(["basic","cg","extBasic","cart","extRom","extBasicRom","b64","basicRom","cgRom","cartRom","baseRam","extRam","cartRam","readRawBytes"]);
   const pipeBytes = async (u8, stream) => new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(stream)).arrayBuffer());
   const mapBinary = async (v, fn, key) => {
     if (typeof v === "string") return BIN_KEYS.has(key) ? fn(v) : v;
@@ -3545,7 +3657,8 @@ window.R2H = (function() {
         basic: loadedRomBuffers.basic ? u8ToB64(loadedRomBuffers.basic) : null,
         cg: loadedRomBuffers.cg ? u8ToB64(loadedRomBuffers.cg) : null,
         extBasic: loadedRomBuffers.extBasic ? u8ToB64(loadedRomBuffers.extBasic) : null,
-        cart: loadedRomBuffers.cart ? u8ToB64(loadedRomBuffers.cart) : null
+        cart: loadedRomBuffers.cart ? u8ToB64(loadedRomBuffers.cart) : null,
+        extRom: loadedRomBuffers.extRom ? u8ToB64(loadedRomBuffers.extRom) : null
       },
       tape: (emu.tape && emu.tape.hasReadTape && emu.tape.readRawBytes) ? {
         name: emu.tape.readName || "tape.p6",
@@ -3642,11 +3755,32 @@ window.R2H = (function() {
         const u8 = b64ToU8(r.cart);
         loadedRomBuffers.cart = u8;
         emu.mem.cartRom = u8;
+        setWarn("w-cart", "");
         updateRomMetaDisplay("cart", u8);
       } else {
         loadedRomBuffers.cart = null;
         emu.mem.cartRom = null;
+        setWarn("w-cart", "");
         updateRomMetaDisplay("cart", null);
+      }
+      if (r.extRom) {
+        const u8 = b64ToU8(r.extRom);
+        if (u8.length > 0 && u8.length <= 0x6000) {
+          loadedRomBuffers.extRom = u8;
+          emu.mem.extRom = u8;
+          setWarn("w-extrom", "");
+          updateRomMetaDisplay("extRom", u8);
+        } else {
+          loadedRomBuffers.extRom = null;
+          emu.mem.extRom = null;
+          setWarn("w-extrom", u8.length ? `⚠ max 24576B (${u8.length}B)` : "");
+          updateRomMetaDisplay("extRom", null);
+        }
+      } else {
+        loadedRomBuffers.extRom = null;
+        emu.mem.extRom = null;
+        setWarn("w-extrom", "");
+        updateRomMetaDisplay("extRom", null);
       }
       if (data.tape && data.tape.b64 && emu.tape) {
         const tBytes = b64ToU8(data.tape.b64);
@@ -3704,10 +3838,38 @@ window.R2H = (function() {
     const f = e.target.files[0]; if (!f) return;
     const data = await readFile(f);
     loadedRomBuffers.cart = data; emu.mem.cartRom = data; updateRomMetaDisplay("cart", data);
-    if (data.length > 0x4000) document.getElementById("f-ram").value = "warrior";
+    if (data.length > 0x4000) {
+      document.getElementById("f-ram").value = "warrior";
+      refreshPagesOptionsForMode("warrior");
+      if (!emu.running) emu.mem.mode = "warrior";
+    }
     setWarn("w-cart", (data.length < 2048 || data.length > 1048576 || (data.length & (data.length - 1)) !== 0) ? `⚠ unusual size (${data.length}B)` : "");
     emu.mem.updateMap();
     syncSetupState();
+  };
+  document.getElementById("f-extrom").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    const data = await readFile(f);
+    if (data.length === 0 || data.length > 0x6000) {
+      loadedRomBuffers.extRom = null;
+      emu.mem.extRom = null;
+      e.target.value = "";
+      setWarn("w-extrom", data.length === 0 ? "⚠ empty file" : `⚠ max 24576B (${data.length}B)`);
+      updateRomMetaDisplay("extRom", null);
+      emu.mem.updateMap();
+      syncSetupState();
+      window.showToast(data.length === 0 ? "Extension ROM file is empty." : `Extension ROM too large (${data.length}B; max 24KB in 16KB RAM mode, 8KB in 32KB RAM mode).`);
+      return;
+    }
+    loadedRomBuffers.extRom = data;
+    emu.mem.extRom = data;
+    setWarn("w-extrom", "");
+    emu.mem.updateMap();
+    syncSetupState();
+    const _m = document.getElementById("f-ram")?.value || "mode2";
+    if ((_m === "mode2" || _m === "mode4") && data.length > 0x2000) {
+      window.showToast("Extension ROM > 8KB requires a 16KB RAM mode (inactive in 32KB RAM modes).");
+    }
   };
 
   document.getElementById("ej-basic").onclick = () => {
@@ -3732,6 +3894,14 @@ window.R2H = (function() {
     document.getElementById("f-cart").value = "";
     loadedRomBuffers.cart = null; emu.mem.cartRom = null; updateRomMetaDisplay("cart", null);
     setWarn("w-cart", "");
+    emu.mem.updateMap();
+    syncSetupState();
+  };
+  document.getElementById("ej-extrom").onclick = () => {
+    document.getElementById("f-extrom").value = "";
+    loadedRomBuffers.extRom = null; emu.mem.extRom = null;
+    setWarn("w-extrom", "");
+    updateRomMetaDisplay("extRom", null);
     emu.mem.updateMap();
     syncSetupState();
   };
@@ -3761,7 +3931,7 @@ window.R2H = (function() {
   document.getElementById("btn-tape-rew").onclick = () => { emu.tape.seekReadSeconds(-5); window.updateTapePosUi(); };
   document.getElementById("btn-tape-ff").onclick = () => { emu.tape.seekReadSeconds(5); window.updateTapePosUi(); };
   document.getElementById("btn-tape-play").onclick = () => { if (emu.tape.hasReadTape) { emu.tape.playing = true; window.showToast("Tape playing"); } };
-  document.getElementById("btn-tape-stop").onclick = () => { emu.tape.playing = false; emu.tape.motor = false; window.showToast("Tape stopped"); };
+  document.getElementById("btn-tape-stop").onclick = () => { emu.tape.playing = false; window.showToast("Tape stopped"); };
 
   document.getElementById("btn-save-rew").onclick = () => { emu.tape.seekSaveSeconds(-5); window.updateTapePosUi(); };
   document.getElementById("btn-save-ff").onclick = () => { emu.tape.seekSaveSeconds(5); window.updateTapePosUi(); };
@@ -4109,14 +4279,21 @@ window.R2H = (function() {
     scrModal.classList.add("open");
   };
 
-  // PNG of a canvas region at its real pixel size, integer-upscaled (no smoothing) when small.
+  // PNG of a source-frame region, upscaled by whole numbers (6x7 gives exact 6/7 pixels), at least 1440 on the long side.
   function canvasPng(src, sx, sy, sw, sh) {
-    const k = Math.max(1, Math.ceil(1280 / Math.max(sw, sh)));
+    const sq = window.getRequestedScreenScale?.().endsWith("-sq");
+    let kx = 6, ky = sq || emu.vdg.isPal ? 6 : 7;
+    const m = Math.max(1, Math.ceil(1440 / Math.max(sw * kx, sh * ky)));
+    kx *= m; ky *= m;
     const c = document.createElement("canvas");
-    c.width = sw * k; c.height = sh * k;
+    c.width = sw * kx; c.height = sh * ky;
     const g = c.getContext("2d");
     g.imageSmoothingEnabled = false;
-    g.drawImage(src, sx, sy, sw, sh, 0, 0, sw * k, sh * k);
+    g.drawImage(src, sx, sy, sw, sh, 0, 0, c.width, c.height);
+    if (document.getElementById("chk-scanlines")?.checked) {
+      g.fillStyle = "#000";
+      for (let y = 0; y < sh; y++) g.fillRect(0, y * ky + Math.ceil(ky / 2), c.width, Math.floor(ky / 2));
+    }
     return new Promise((ok) => c.toBlob(ok, "image/png"));
   }
 
@@ -4125,7 +4302,7 @@ window.R2H = (function() {
     emu.vdg.renderCleanOffscreen();
     emu.vdg.present();
     const canvas = document.getElementById("crt");
-    const blob = await canvasPng(canvas, 0, 0, canvas.width, canvas.height);
+    const blob = (emu.vdg.octx.putImageData(emu.vdg.img, 0, 0), await canvasPng(emu.vdg.off, 0, 0, emu.vdg.W, emu.vdg.H));
     for (let l = 0; l < emu.vdg.H; l++) emu.vdg.renderScanline(l);
     emu.vdg.present();
     return blob;
@@ -4194,7 +4371,9 @@ window.R2H = (function() {
       mem: {
         basicRom: hasBasic ? u8ToB64(m.basicRom) : null,
         cgRom: hasCG ? u8ToB64(m.cgRom) : null,
+        extBasicRom: m.extBasicRom ? u8ToB64(m.extBasicRom) : null,
         cartRom: m.cartRom ? u8ToB64(m.cartRom) : null,
+        extRom: m.extRom ? u8ToB64(m.extRom) : null,
         baseRam: u8ToB64(m.baseRam), extRam: u8ToB64(m.extRam), cartRam: u8ToB64(m.cartRam),
         cartReg: m.cartReg, cgMapped: m.cgMapped
       },
@@ -4250,7 +4429,16 @@ window.R2H = (function() {
       m.cgRom.set(b64ToU8(st.mem.cgRom).subarray(0, 0x1000));
       hasCG = true;
     }
-    if (st.mem.cartRom) m.cartRom = b64ToU8(st.mem.cartRom);
+    if (st.mem.extBasicRom) { m.extBasicRom = b64ToU8(st.mem.extBasicRom); loadedRomBuffers.extBasic = m.extBasicRom; hasExtBasic = true; updateRomMetaDisplay("extBasic", m.extBasicRom); }
+    if (st.mem.cartRom) { m.cartRom = b64ToU8(st.mem.cartRom); loadedRomBuffers.cart = m.cartRom; updateRomMetaDisplay("cart", m.cartRom); }
+    if ("extRom" in st.mem) {
+      if (st.mem.extRom) {
+        const er = b64ToU8(st.mem.extRom);
+        if (er.length <= 0x6000) { m.extRom = er; loadedRomBuffers.extRom = er; setWarn("w-extrom", ""); }
+      } else if (!window.hasLoadedInitialState || !window.hasLoadedInitialState()) {
+        m.extRom = null; loadedRomBuffers.extRom = null; setWarn("w-extrom", "");
+      }
+    }
     if (st.mem.baseRam) m.baseRam.set(b64ToU8(st.mem.baseRam).subarray(0, 0x4000));
     if (st.mem.extRam) m.extRam.set(b64ToU8(st.mem.extRam).subarray(0, 0x4000));
     if (st.mem.cartRam) m.cartRam.set(b64ToU8(st.mem.cartRam).subarray(0, 0x2000));
@@ -4388,6 +4576,10 @@ window.R2H = (function() {
     if (v === "cart") {
       const c = ((emu.mem.mode === "mode3" || emu.mem.mode === "mode4") ? emu.mem.extBasicRom : emu.mem.cartRom) || new Uint8Array(0x2000).fill(0xFF);
       return { size: c.length, base: 0, rw: false, read: (a) => c[a], write: () => {} };
+    }
+    if (v === "extrom") {
+      const c = emu.mem.extRom || new Uint8Array(0x2000).fill(0xFF);
+      return { size: c.length, base: 0x6000, rw: false, read: (a) => c[a], write: () => {} };
     }
     if (v === "cram") return { size: 0x2000, base: 0x6000, rw: true, read: (a) => emu.mem.cartRam[a], write: (a, b) => { emu.mem.cartRam[a] = b; } };
     return { size: 0x10000, base: 0, rw: true, read: (a) => emu.mem.read(a), write: (a, b) => emu.mem.write(a, b) };
@@ -4833,6 +5025,7 @@ window.R2H = (function() {
 
   function drawState() {
     window._selActive = !!sel.active;
+    window._selSeq = (window._selSeq || 0) + 1;
     repaintTextSelection();
     positionSelectionBar();
   }
@@ -4859,12 +5052,10 @@ window.R2H = (function() {
     const w = Math.max(1, r.x1 - r.x0 + 1);
     const h = Math.max(1, r.y1 - r.y0 + 1);
     emu.vdg.renderCleanOffscreen();
-    emu.vdg.present();
-    const canvas = document.getElementById("crt");
-    const fx = canvas.width / emu.vdg.W, fy = canvas.height / emu.vdg.H;
-    const sx = Math.round((32 + r.x0) * fx), sy = Math.round((12 + r.y0) * fy);
-    const blob = await window.canvasPng(canvas, sx, sy, Math.round((32 + r.x0 + w) * fx) - sx, Math.round((12 + r.y0 + h) * fy) - sy);
+    emu.vdg.octx.putImageData(emu.vdg.img, 0, 0);
+    const blob = await window.canvasPng(emu.vdg.off, 32 + r.x0, 12 + r.y0, w, h);
     repaintTextSelection();
+    emu.vdg._lastPresentKey = null;
     emu.vdg.present();
     return blob;
   }
@@ -5108,6 +5299,7 @@ window.R2H = (function() {
 
   canvas.addEventListener("pointermove", (e) => {
     if (!pState || pState.id !== e.pointerId) return;
+    if (e.pointerType === "mouse" && !e.buttons) { finishPointer(e, true); return; } // the release was lost
     const pt = coordAt(e, pState.mode);
     if (!pState.moved) {
       const dist = Math.hypot(e.clientX - pState.startX, e.clientY - pState.startY);
@@ -5386,6 +5578,7 @@ window.R2H = (function() {
   window.flushR2hToEmu = flushR2hToEmu;
   function feedR2hChar(ch) {
     if (!r2hSt) return false;
+    if (emu.sub.kanaSwap) ch = ch === ch.toLowerCase() ? ch.toUpperCase() : ch.toLowerCase();
     const items = window.R2H.push(r2hSt, ch);
     emitR2hItems(items);
     if (window.updateLeds) window.updateLeds();
@@ -5393,6 +5586,12 @@ window.R2H = (function() {
     return true;
   }
 
+  // Caps flips Shift for letters only, and never in GRAPH or direct kana / ALT CHAR.
+  window.capsCase = (code, shifted) => {
+    const letter = (code | 32) >= 97 && (code | 32) <= 122;
+    if (!emu.caps || !letter || effGraph() || effCtrl() || (emu.sub.kanaActive && !emu.sub.r2hSelected)) return code;
+    return shifted ? code | 32 : code & ~32;
+  };
   function syncPhysModsFromEvent(e) {
     const isAltGr = !!((e.getModifierState && e.getModifierState("AltGraph")) || (e.type !== "keyup" && e.key === "AltGraph"));
     const ns = !!e.shiftKey;
@@ -5547,14 +5746,16 @@ window.R2H = (function() {
           else if (sh[ch]) ch = sh[ch];
         }
         e.preventDefault();
+        if (ch.length === 1) ch = String.fromCharCode(window.capsCase(ch.charCodeAt(0), e.shiftKey || effShift()));
         feedR2hChar(ch);
         consumeOneShotMods();
         return;
       }
       if (window.getR2hPending()) flushR2hToEmu();
     }
-    const code = mapPhysicalKeyToCode(e);
+    let code = mapPhysicalKeyToCode(e);
     if (code) {
+      if (e.key.length === 1) code = window.capsCase(code, e.shiftKey || effShift());
       e.preventDefault();
       if (!(e.repeat && HELD_BITS[e.key])) {
         emu.sub.enqueueKey(code);
@@ -5859,6 +6060,7 @@ window.R2H = (function() {
       return { label: cap, pending: pend, type: "kana", tip };
     }
     if (k2 === "mod" || typeof k2 === "number") {
+      if (k1 === "SHIFT" && emu.caps) return { label: "CAPS", type: k2, tip: "Caps Lock is on" };
       if (/^F[1-5]$/.test(k1)) {
         const n = Number(k1[1]);
         return effShift()
@@ -5867,7 +6069,8 @@ window.R2H = (function() {
       }
       return { label: k1, type: k2, tip: KEY_TOOLTIPS[k1] || "" };
     }
-    const shift = effShift();
+    const capsLetter = emu.caps && /^[A-Z]$/i.test(k1) && !effGraph() && !(emu.sub.kanaActive && !emu.sub.r2hSelected);
+    const shift = capsLetter ? !effShift() : effShift();
     const graph = effGraph();
     const jp = emu.sub.layout !== "us";
 
@@ -5964,16 +6167,17 @@ window.R2H = (function() {
         return;
       }
       const info = resolveKeyActionAndLegend(k1, k2);
+      if (k1 === "PAGE" && effShift() && isR2hActive()) { window.toggleKanaSwap(); consumeOneShotMods(); return; }
       if (info.byte !== undefined) {
         if (isR2hActive() && window.getR2hPending()) flushR2hToEmu();
         if (k1 === "HOME/CLR" && effGraph() && emu.sub.layout !== "us") { emu.sub.enqueueRaw(0x0C, 0x14); if (!isRepeat) consumeOneShotMods(); return; }
         if (info.byte > 0) emu.sub.enqueueRaw(info.byte, info.vec || 0x02);
       } else if (info.ascii !== undefined) {
         if (isR2hActive() && !effCtrl() && !effGraph()) {
-          feedR2hChar(String.fromCharCode(info.ascii));
+          feedR2hChar(String.fromCharCode(window.capsCase(info.ascii, effShift())));
         } else {
           if (isR2hActive() && window.getR2hPending()) flushR2hToEmu();
-          let code = info.ascii;
+          let code = window.capsCase(info.ascii, effShift());
           if (effCtrl() && code >= 64 && code <= 122) code &= 0x1F;
           if (k2 === "implShift") {
             const prevHeld = emu.sub.held;
@@ -7114,30 +7318,7 @@ window.R2H = (function() {
   label.innerHTML = '<input type="checkbox" id="chk-scanlines"> Scanlines';
   const bar = document.querySelector("#toolbar select");
   bar.after(label);
-  const box = label.firstChild, vdg = emu.vdg, present = vdg.present;
-  let slCanvas = null, slH = 0;
-  vdg.present = function(...args) {
-    present.apply(this, args);
-    if (this._skippedPresent || !box.checked || window._scanlinesFit === false) return;
-    const c = this.canvas, g = c.getContext("2d");
-    if (!slCanvas || slH !== c.height) {
-      slH = c.height;
-      slCanvas = document.createElement("canvas");
-      slCanvas.width = 1; slCanvas.height = slH;
-      const sg = slCanvas.getContext("2d");
-      sg.clearRect(0, 0, 1, slH);
-      sg.fillStyle = "#000";
-      const row = slH / this.H;
-      for (let y = 0; y < this.H; y++) {
-        const top = Math.round((y + 0.5) * row);
-        sg.fillRect(0, top, 1, Math.round((y + 1) * row) - top);
-      }
-    }
-    g.save(); g.setTransform(1, 0, 0, 1, 0, 0);
-    g.imageSmoothingEnabled = false;
-    g.drawImage(slCanvas, 0, 0, 1, slH, 0, 0, c.width, slH);
-    g.restore();
-  };
+  const box = label.firstChild, vdg = emu.vdg;
   box.onchange = () => vdg.present();
 })();
 
@@ -7150,6 +7331,8 @@ window.R2H = (function() {
     const step = () => { if (b.disabled) return stop(); emu.tape[fn](sec); window.updateTapePosUi(); };
     step(); timer = setInterval(step, 100); // 10 tape seconds per second
   };
+  window.stopTapeWind = () => stop();
+  for (const id of ["btn-tape-play", "btn-tape-stop", "sel-live", "btn-live", "btn-save-mon"]) document.getElementById(id)?.addEventListener("pointerdown", () => stop(), true);
   for (const [id, fn, sec] of [["btn-tape-rew", "seekReadSeconds", -1], ["btn-tape-ff", "seekReadSeconds", 1], ["btn-save-rew", "seekSaveSeconds", -1], ["btn-save-ff", "seekSaveSeconds", 1]]) {
     const b = document.getElementById(id);
     b.onclick = (e) => { if (e.detail === 0) { if (btn === b) stop(); else start(b, fn, sec); } }; // keyboard activation
@@ -7266,6 +7449,7 @@ window.R2H = (function() {
   };
   const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation(); };
   window.addEventListener("pointerdown", (e) => {
+    if (e.isPrimary) down.clear(); // a lost release must not block later long presses
     down.add(e.pointerId);
     const b = e.target.closest("button");
     if (menu && !menu.contains(e.target)) {
@@ -7279,7 +7463,7 @@ window.R2H = (function() {
     if (e.button === 2) return; // handled by contextmenu
     const shift = e.shiftKey || !!(window.oskMods && window.oskMods.shift);
     press = { id: e.pointerId, shift, long: false };
-    if (down.size === 1) press.timer = setTimeout(() => { press.long = true; open(b); }, 500);
+    if (down.size === 1) press.timer = setTimeout(() => { press.long = true; open(b); }, 420);
   }, true);
   const up = (e) => {
     down.delete(e.pointerId);
@@ -7294,7 +7478,12 @@ window.R2H = (function() {
   window.addEventListener("click", (e) => { const b = e.target.closest("button"); if (isKana(b) && e.detail) stop(e); }, true);
   window.addEventListener("contextmenu", (e) => {
     const b = e.target.closest("button");
-    if (isKana(b)) { stop(e); if (e.button === 2) open(b); }
+    if (isKana(b)) {
+      stop(e);
+      // Right-click, or the system's own long press on touch screens.
+      if (press) { clearTimeout(press.timer); if (!press.long) { press.long = true; open(b); } }
+      else if (e.button === 2) open(b);
+    }
   }, true);
 })();
 
@@ -7516,7 +7705,6 @@ window.R2H = (function() {
   vp.addEventListener("pointerup", (e) => {
     const p = start; start = null;
     if (!p || p.id !== e.pointerId || Math.hypot(e.clientX - p.x, e.clientY - p.y) > 8) return;
-    e.preventDefault(); e.stopImmediatePropagation();
     const want = { ...last };
     if (want.joy) document.getElementById("t-top-ui").click();
     if (want.kbd) document.getElementById("btn-osk-top").click();
@@ -7713,7 +7901,7 @@ window.R2H = (function() {
     const startsAB = (u8[0] === 0x41 && u8[1] === 0x42);
     return startsAB && (m === "mode3" || m === "mode4");
   }
-  async function handleDroppedSetupFile(file) {
+  async function handleDroppedSetupFile(file, dropTargetId = "") {
     if (!file) return;
     const low = file.name.toLowerCase();
     if (low.endsWith(".p6setup")) {
@@ -7734,10 +7922,87 @@ window.R2H = (function() {
       await loadReadTape(file);
       return;
     }
-    if (/\.(rom|bin|60|60a|60b|61)$/i.test(low)) {
+    if (/\.(rom|bin|60|60a|60b|61|ic|ic1|ic2|ext)$/i.test(low)) {
       const data = await readFile(file);
       const startsAB = (data.length >= 2 && data[0] === 0x41 && data[1] === 0x42);
-      if (isExBasicRom(data, file.name)) {
+      const m = document.getElementById("f-ram")?.value || "mode2";
+      const is16k = (m === "mode1" || m === "mode3" || m === "16" || m === "16k");
+      const loadAsExtRom = () => {
+        if (data.length === 0 || data.length > 0x6000) {
+          loadedRomBuffers.extRom = null;
+          emu.mem.extRom = null;
+          setWarn("w-extrom", data.length === 0 ? "⚠ empty file" : `⚠ max 24576B (${data.length}B)`);
+          updateRomMetaDisplay("extRom", null);
+          emu.mem.updateMap();
+          syncSetupState();
+          window.showToast(data.length === 0 ? "Extension ROM file is empty." : `Extension ROM too large (${data.length}B; max 24KB).`);
+          return false;
+        }
+        loadedRomBuffers.extRom = data;
+        emu.mem.extRom = data;
+        setWarn("w-extrom", "");
+        emu.mem.updateMap();
+        syncSetupState();
+        if ((m === "mode2" || m === "mode4") && data.length > 0x2000) {
+          window.showToast("Extension ROM > 8KB requires a 16KB RAM mode (inactive in 32KB RAM modes).");
+        }
+        return true;
+      };
+      if (dropTargetId === "f-extrom" || dropTargetId === "row-extrom") {
+        if (loadAsExtRom()) window.showToast("Loaded " + file.name);
+        return;
+      } else if (dropTargetId === "f-cart" || dropTargetId === "row-cart") {
+        loadedRomBuffers.cart = data;
+        emu.mem.cartRom = data;
+        if (data.length > 0x4000) {
+          document.getElementById("f-ram").value = "warrior";
+          refreshPagesOptionsForMode("warrior");
+          if (!emu.running) emu.mem.mode = "warrior";
+        }
+        setWarn("w-cart", (data.length < 2048 || data.length > 1048576 || (data.length & (data.length - 1)) !== 0) ? `⚠ unusual size (${data.length}B)` : "");
+        updateRomMetaDisplay("cart", data);
+      } else if (dropTargetId === "f-extbasic" || dropTargetId === "row-extbasic") {
+        loadedRomBuffers.extBasic = data;
+        emu.mem.extBasicRom = data;
+        hasExtBasic = true;
+        setWarn("w-extbasic", (data.length !== 8192 && data.length !== 16384) ? `⚠ expected 8192B or 16384B (${data.length}B)` : "");
+        updateRomMetaDisplay("extBasic", data);
+      } else if (dropTargetId === "f-basic") {
+        loadedRomBuffers.basic = data;
+        emu.mem.basicRom.fill(0xFF);
+        emu.mem.basicRom.set(data.subarray(0, 0x4000));
+        hasBasic = true;
+        setWarn("w-basic", data.length !== 16384 ? `⚠ ${data.length}B (expected 16384B)` : "");
+        updateRomMetaDisplay("basic", data);
+      } else if (dropTargetId === "f-cg") {
+        loadedRomBuffers.cg = data;
+        emu.mem.cgRom.fill(0x00);
+        emu.mem.cgRom.set(data.subarray(0, 0x1000));
+        hasCG = true;
+        setWarn("w-cg", data.length !== 4096 ? `⚠ ${data.length}B (expected 4096B)` : "");
+        updateRomMetaDisplay("cg", data);
+      } else if (/\.(ic2|ext)$/i.test(low)) {
+        if (loadAsExtRom()) window.showToast("Loaded " + file.name);
+        return;
+      } else if (/\.ic1$/i.test(low)) {
+        if (isExBasicRom(data, file.name)) {
+          loadedRomBuffers.extBasic = data;
+          emu.mem.extBasicRom = data;
+          hasExtBasic = true;
+          setWarn("w-extbasic", "");
+          updateRomMetaDisplay("extBasic", data);
+        } else {
+          loadedRomBuffers.cart = data;
+          emu.mem.cartRom = data;
+          if (data.length > 0x4000) {
+            document.getElementById("f-ram").value = "warrior";
+            refreshPagesOptionsForMode("warrior");
+            if (!emu.running) emu.mem.mode = "warrior";
+          }
+          setWarn("w-cart", (data.length < 2048 || data.length > 1048576 || (data.length & (data.length - 1)) !== 0) ? `⚠ unusual size (${data.length}B)` : "");
+          updateRomMetaDisplay("cart", data);
+        }
+      } else if (isExBasicRom(data, file.name)) {
         loadedRomBuffers.extBasic = data;
         emu.mem.extBasicRom = data;
         hasExtBasic = true;
@@ -7757,12 +8022,19 @@ window.R2H = (function() {
         hasCG = true;
         setWarn("w-cg", "");
         updateRomMetaDisplay("cg", data);
+      } else if ((m === "mode3" || m === "mode4") && loadedRomBuffers.extBasic && loadedRomBuffers.extBasic.length <= 0x2000 && data.length <= (is16k ? 0x6000 : 0x2000)) {
+        if (loadAsExtRom()) window.showToast("Loaded " + file.name);
+        return;
+      } else if (/\.ic$/i.test(low) && (m === "mode1" || m === "mode2") && loadedRomBuffers.cart && loadedRomBuffers.cart.length <= 0x2000 && !loadedRomBuffers.extRom && data.length <= (is16k ? 0x6000 : 0x2000)) {
+        if (loadAsExtRom()) window.showToast("Loaded " + file.name);
+        return;
       } else {
         loadedRomBuffers.cart = data;
         emu.mem.cartRom = data;
         if (data.length > 0x4000) {
           document.getElementById("f-ram").value = "warrior";
           refreshPagesOptionsForMode("warrior");
+          if (!emu.running) emu.mem.mode = "warrior";
         }
         setWarn("w-cart", (data.length < 2048 || data.length > 1048576 || (data.length & (data.length - 1)) !== 0) ? `⚠ unusual size (${data.length}B)` : "");
         updateRomMetaDisplay("cart", data);
@@ -7778,8 +8050,9 @@ window.R2H = (function() {
     bootOvEl.addEventListener("drop", async (e) => {
       e.preventDefault();
       e.stopPropagation();
+      const targetId = e.target?.id || e.target?.closest?.(".row")?.id || "";
       const files = Array.from(e.dataTransfer?.files || []);
-      for (const f of files) await handleDroppedSetupFile(f);
+      for (const f of files) await handleDroppedSetupFile(f, files.length === 1 ? targetId : "");
     });
   }
   const vpEl = document.getElementById("viewport");
@@ -8763,10 +9036,11 @@ window.makeFskDecoder = function(rate, baud, push) {
   label.textContent = "Scale ";
   const sel = document.createElement("select");
   sel.id = "screen-scale";
-  for (const v of ["auto", "1", "2", "3", "4", "5", "6", "7", "8"]) {
+  for (const v of ["auto", "1", "2", "3", "4", "5", "6", "7", "8", "full"].flatMap((v) => [v, v + "-sq"])) {
     const o = document.createElement("option");
     o.value = v;
-    o.textContent = v === "auto" ? "(auto)" : v + "x";
+    const [base, sq] = v.split("-");
+    o.textContent = (base === "auto" ? "(auto)" : base === "full" ? "full" : base + "x") + (sq ? " (square pixels)" : "");
     sel.append(o);
   }
   label.append(sel);
@@ -8785,8 +9059,8 @@ window.makeFskDecoder = function(rate, baud, push) {
   window.resolveScaleParam = (raw) => {
     const s = String(raw || "").trim().toLowerCase();
     if (s === "auto" || s === "(auto)") return "auto";
-    const m = s.match(/^([1-8])x?$/);
-    return m ? m[1] : null;
+    const m = s.match(/^(auto|full|[1-8])x?(-sq)?$/);
+    return m ? m[1] + (m[2] || "") : null;
   };
   window.syncScaleAndScanlinesUi = ({ fit, actual, requested: req, scanFits }) => {
     for (const o of sel.options) {
@@ -8876,7 +9150,7 @@ window.makeFskDecoder = function(rate, baud, push) {
   const toggle = (name, id, isOn) => add(name, id, "1 or 0", async (v) => { const el = $(id); if (el && !el.disabled && isOn() !== yes(v)) el.click(); });
 
   file("setup", "f-load-setup"); value("model", "f-kbd");
-  for (const n of ["basic", "cg", "extbasic", "cart", "tape"]) file(n, "f-" + n);
+  for (const n of ["basic", "cg", "extbasic", "cart", "extrom", "tape"]) file(n, "f-" + n);
   value("ram", "f-ram"); file("state", "f-initstate"); value("pages", "f-pages");
   check("autostart", "chk-autostart"); value("autostarttext", "f-autostart");
 
@@ -8922,4 +9196,34 @@ window.makeFskDecoder = function(rate, baud, push) {
 
 // NO MORE SCRIPT NODES OR OTHER DOM NODES AFTER THIS ONE!!!!
 // PRISTINE_HTML mandates this.
+
+/* Caps Lock state, and swapping the two kana sets in romaji mode. */
+(function () {
+  const r2h = () => emu.sub.layout !== "us" && emu.sub.r2hSelected && emu.sub.kanaActive;
+  const refresh = () => { window.updateLeds?.(); window.rebuildOsk?.(); };
+  window.toggleKanaSwap = () => { emu.sub.kanaSwap = !emu.sub.kanaSwap; refresh(); };
+  const track = (e) => {
+    let changed = false;
+    if (e.getModifierState && (e.type !== "pointerdown" || e.pointerType === "mouse")) {
+      const caps = e.getModifierState("CapsLock");
+      changed = caps !== !!emu.caps; emu.caps = caps;
+    }
+    if (e.key === "Shift") { window.physShift = e.type === "keydown"; window.updateLeds?.(); }
+    if (changed) refresh();
+  };
+  for (const t of ["keydown", "keyup", "pointerdown"]) window.addEventListener(t, track, true);
+  window.addEventListener("keydown", (e) => {
+    if (r2h() && e.shiftKey && /^(F10|PageUp|PageDown)$/.test(e.key)) {
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (!e.repeat) window.toggleKanaSwap();
+    }
+  }, true);
+  const press = window.pressKanaKey;
+  window.pressKanaKey = (shift) => (shift && r2h() ? window.toggleKanaSwap() : press(shift));
+  // A release can be lost when a key is redrawn under a finger: once no finger is down, let every key go.
+  const lifted = (e) => { if (!e.touches.length) setTimeout(() => { for (const fn of window._oskRepeatStoppers || []) fn(); }, 0); };
+  window.addEventListener("touchstart", (e) => {
+    for (const t of ["touchend", "touchcancel"]) e.target.addEventListener(t, lifted, { once: true, passive: true });
+  }, { capture: true, passive: true });
+})();
 </script></div></body></html>
